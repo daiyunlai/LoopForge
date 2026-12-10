@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:35:00 +08:00
+// Description: 校验并解析会话工作区使用的沙箱配置。
+
 package repo
 
 import (
@@ -32,7 +36,7 @@ func validateConversationSandbox(projectID string, profile domain.SandboxProfile
 		if profile.Dockerfile == nil || strings.TrimSpace(profile.Dockerfile.Content) == "" {
 			return fmt.Errorf("Docker 沙箱 %s 没有 Dockerfile，请联系项目 Owner 更新沙箱配置", profile.ID)
 		}
-	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
+	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap, domain.SandboxDriverWinJob:
 	default:
 		return fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
 	}

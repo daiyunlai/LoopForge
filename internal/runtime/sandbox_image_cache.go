@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理 Docker 沙箱镜像缓存及跨进程文件锁引用计数。
+
 package runtime
 
 import (
@@ -11,7 +15,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 
 	"agentflow/internal/domain"
 )
@@ -129,7 +132,7 @@ func (c dockerImageCache) retain(ctx context.Context, image string) (func(), err
 	if err != nil {
 		return nil, err
 	}
-	if err := flock(ctx, f, syscall.LOCK_SH); err != nil {
+	if err := flock(ctx, f, false); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -187,13 +190,14 @@ func (c dockerImageCache) removeUnused(ctx context.Context, image string) (bool,
 		return false, err
 	}
 	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
-		return false, nil
-	}
+	locked, err := tryFlockFile(f, true)
 	if err != nil {
 		return false, err
 	}
+	if !locked {
+		return false, nil
+	}
+	defer funlockFile(f)
 	// Check after acquiring the lock: an in-flight sandbox may have created a
 	// container since the sweep listed the tags. The ancestor filter resolves
 	// image IDs too, even if a container was created from a different tag.

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:35:00 +08:00
+// Description: 实现目录资产（代理、沙箱、工作流等）的仓储持久化与规范化逻辑。
+
 package repo
 
 import (
@@ -1254,7 +1258,7 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 		profile.DependencyCache = false
 	}
 	switch profile.Driver {
-	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
+	case domain.SandboxDriverLocal, domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap, domain.SandboxDriverWinJob:
 		profile.Driver = domain.SandboxDriverNative
 		profile.ReadOnlyRootFS = false
 	}

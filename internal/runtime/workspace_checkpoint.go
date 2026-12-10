@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 负责工作区检查点归档打包与安全恢复。
+
 package runtime
 
 import (
@@ -15,7 +19,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -167,7 +170,7 @@ func CreateWorkspaceCheckpointToContext(ctx context.Context, root string, destin
 			}
 			// Open before committing a tar header. A watcher can unlink the
 			// path between enumeration and copy; an open file remains readable.
-			file, err = base.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			file, err = openRootRegularNonBlock(base, path)
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}

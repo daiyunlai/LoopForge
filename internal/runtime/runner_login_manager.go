@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理执行机器本机 CLI 登录快照的串行读取与文件锁同步。
+
 package runtime
 
 import (
@@ -15,7 +19,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -257,11 +260,13 @@ func (m *runnerLoginManager) locked(ctx context.Context, source runnerLoginSourc
 	}
 	defer file.Close()
 	for {
-		if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+		var locked bool
+		locked, err = tryFlockFile(file, true)
+		if err != nil {
 			return runnerLoginSnapshot{}, err
+		}
+		if locked {
+			break
 		}
 		select {
 		case <-ctx.Done():
@@ -269,7 +274,7 @@ func (m *runnerLoginManager) locked(ctx context.Context, source runnerLoginSourc
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	defer syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	defer funlockFile(file)
 	return fn(e, path+".pending")
 }
 

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理运行级 Agent 浏览器（宿主机 Chromium 或 Docker 边车）及 CDP 生命周期。
+
 package runtime
 
 import (
@@ -7,7 +11,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -19,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -365,7 +367,7 @@ func ensureHostBrowser(ctx context.Context, workspace, runID string) (domain.MCP
 			args = append(args, "--no-sandbox", "--disable-dev-shm-usage")
 		}
 		cmd := exec.Command(binary, append(args, "about:blank")...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		configureHostBrowserCommand(cmd)
 		if err := cmd.Start(); err != nil {
 			return domain.MCPServerDefinition{}, fmt.Errorf("启动 Chromium 失败: %w", err)
 		}
@@ -421,14 +423,7 @@ func waitDevToolsActivePort(ctx context.Context, profile string, exited <-chan s
 }
 
 func (b *hostBrowser) stop() {
-	if b.cmd.Process != nil {
-		_ = syscall.Kill(-b.cmd.Process.Pid, syscall.SIGTERM)
-		select {
-		case <-b.exited:
-		case <-time.After(3 * time.Second):
-			_ = syscall.Kill(-b.cmd.Process.Pid, syscall.SIGKILL)
-		}
-	}
+	stopHostBrowserProcess(b.cmd, b.exited)
 	_ = os.RemoveAll(b.dir)
 }
 
@@ -495,15 +490,10 @@ func reapOrphanHostBrowsers() {
 			continue
 		}
 		if record.PID > 0 && processAlive(record.PID) {
-			_ = syscall.Kill(-record.PID, syscall.SIGKILL)
+			killOrphanBrowserPID(record.PID)
 		}
 		_ = os.RemoveAll(dir)
 	}
-}
-
-func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // FindChromium locates a Chromium-family binary for host drivers.
@@ -514,7 +504,7 @@ func FindChromium() (string, error) {
 		}
 		return path, nil
 	}
-	for _, name := range []string{"chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "chrome", "microsoft-edge"} {
+	for _, name := range []string{"chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "chrome", "microsoft-edge", "msedge"} {
 		if path, err := exec.LookPath(name); err == nil {
 			return path, nil
 		}
@@ -529,6 +519,9 @@ func FindChromium() (string, error) {
 			matches, _ := filepath.Glob(filepath.Join(home, pattern))
 			candidates = append(candidates, matches...)
 		}
+		candidates = append(candidates, platformChromiumCandidates(home)...)
+	} else {
+		candidates = append(candidates, platformChromiumCandidates("")...)
 	}
 	for _, path := range candidates {
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
@@ -544,7 +537,7 @@ func FindChromium() (string, error) {
 func lookupBrowserEndpoint(ctx context.Context, runID string) (browserEndpoint, bool) {
 	if raw, err := os.ReadFile(filepath.Join(hostBrowserDir(runID), "endpoint.json")); err == nil {
 		var record hostBrowserRecord
-		if json.Unmarshal(raw, &record) == nil && record.PID > 0 && syscall.Kill(record.PID, 0) == nil && hostDevToolsAlive(ctx, record.Port) {
+		if json.Unmarshal(raw, &record) == nil && record.PID > 0 && processAlive(record.PID) && hostDevToolsAlive(ctx, record.Port) {
 			return browserEndpoint{Kind: "local", WebSocket: record.WebSocket, Workspace: record.Workspace}, true
 		}
 	}

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:35:00 +08:00
+// Description: 定义领域层资产模型及沙箱驱动校验与解析规则。
+
 package domain
 
 import (
@@ -211,7 +215,7 @@ func (p SandboxProfile) ValidateResourceLimits() error {
 // docker requires a Dockerfile, native carries only environment variables.
 func ValidateSandboxAssets(v SandboxProfile) error {
 	switch strings.TrimSpace(v.Driver) {
-	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
+	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap, SandboxDriverWinJob:
 	case SandboxDriverLocal:
 		return fmt.Errorf("local 沙箱已移除，请改用 native 沙箱")
 	default:
@@ -266,14 +270,15 @@ const (
 	SandboxDriverDocker   = "docker"
 	SandboxDriverSeatbelt = "seatbelt"
 	SandboxDriverBwrap    = "bwrap"
+	SandboxDriverWinJob   = "winjob"
 )
 
 // ConversationSandboxDriver reports whether a conversation workspace can run
 // in a sandbox of driver: Docker, or the native lightweight sandbox (stored as
-// native, or already resolved to seatbelt / bwrap).
+// native, or already resolved to seatbelt / bwrap / winjob).
 func ConversationSandboxDriver(driver string) bool {
 	switch strings.TrimSpace(driver) {
-	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap:
+	case SandboxDriverDocker, SandboxDriverNative, SandboxDriverSeatbelt, SandboxDriverBwrap, SandboxDriverWinJob:
 		return true
 	default:
 		return false
@@ -302,10 +307,12 @@ func ResolveSandboxDriver(driver, goos string) (string, error) {
 		return SandboxDriverSeatbelt, nil
 	case "linux":
 		return SandboxDriverBwrap, nil
+	case "windows":
+		return SandboxDriverWinJob, nil
 	case "":
 		return driver, nil
 	default:
-		return "", fmt.Errorf("系统轻量隔离（native）仅支持 macOS 与 Linux，当前执行机器为 %s", goos)
+		return "", fmt.Errorf("系统轻量隔离（native）仅支持 macOS、Linux 与 Windows，当前执行机器为 %s", goos)
 	}
 }
 

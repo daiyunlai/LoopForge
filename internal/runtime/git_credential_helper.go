@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 实现跨沙箱 Git 凭据代理及 gh/glab CLI shim 转发。
+
 package runtime
 
 import (
@@ -14,7 +18,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"agentflow/internal/gitwork"
@@ -196,7 +199,7 @@ func cliShimMain(args []string) int {
 			env = cliShimEnv(name, host, reply.Password, env)
 		}
 	}
-	if err := syscall.Exec(real, append([]string{name}, rest...), env); err != nil {
+	if err := execReplaceProcess(real, append([]string{name}, rest...), env); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 		return 126
 	}
@@ -212,8 +215,7 @@ func lookPathSkipping(name, skip, path string) (string, error) {
 		if dir == "" || clean == skip || strings.HasSuffix(filepath.ToSlash(clean), "/.agentflow/runtime/bin") {
 			continue
 		}
-		candidate := filepath.Join(dir, name)
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+		if candidate, ok := lookupExecutableInDir(dir, name); ok {
 			return candidate, nil
 		}
 	}

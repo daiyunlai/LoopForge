@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:55:00 +08:00
+// Description: agentflow-runner 执行机器守护进程命令行入口。
+
 package main
 
 import (
@@ -21,6 +25,7 @@ import (
 // HTTPS only, and executes Agent CLI tasks on that machine. Agent CLI
 // credentials stay on this machine.
 func main() {
+	runner.CleanupStaleExecutables()
 	if runtime.RunMCPCallCLI(os.Args[1:]) {
 		return
 	}
@@ -75,7 +80,7 @@ func main() {
 			log.Fatal("locate updated runner: ", exeErr)
 		}
 		log.Printf("restarting updated runner")
-		if exeErr := syscall.Exec(binary, os.Args, os.Environ()); exeErr != nil {
+		if exeErr := restartUpdatedRunner(binary); exeErr != nil {
 			log.Fatal("restart updated runner: ", exeErr)
 		}
 	} else if err != nil {

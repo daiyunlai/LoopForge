@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:35:00 +08:00
+// Description: 验证执行机器领域模型与原生沙箱解析逻辑的单测。
+
 package domain
 
 import (
@@ -212,5 +216,20 @@ func TestPublicRunnerRepositoryScrubsCredentialsOnly(t *testing.T) {
 	}
 	if source.GitToken != "token" || source.CloneURL != "https://user:s3cret@github.com/acme/app.git" {
 		t.Fatal("publicRunnerRepository must not mutate its argument")
+	}
+}
+
+func TestRunnerSupportsNativeSandboxIncludesWindowsWinJob(t *testing.T) {
+	win := Runner{OS: "windows", NativeSandboxAvailable: true}
+	for _, driver := range []string{SandboxDriverNative, SandboxDriverWinJob} {
+		if !win.SupportsNativeSandbox(driver) {
+			t.Fatalf("expected windows runner with NativeSandboxAvailable to support %q", driver)
+		}
+	}
+	if win.SupportsNativeSandbox(SandboxDriverBwrap) {
+		t.Fatal("windows runner must not support bwrap")
+	}
+	if (Runner{OS: "windows", NativeSandboxAvailable: false}).SupportsNativeSandbox(SandboxDriverNative) {
+		t.Fatal("runner without NativeSandboxAvailable must not support native")
 	}
 }

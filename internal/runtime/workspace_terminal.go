@@ -1,3 +1,9 @@
+//go:build !windows
+
+// Author: DaiYunLai
+// Created: 2026-12-10 21:42:00 +08:00
+// Description: 管理 Unix 工作区网页交互式 PTY 终端会话与生命周期。
+
 package runtime
 
 import (

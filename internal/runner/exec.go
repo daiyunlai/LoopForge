@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:55:00 +08:00
+// Description: 在执行机器上拉起、流式监控并安全终止 Agent CLI 或沙箱任务进程。
+
 package runner
 
 import (
@@ -9,13 +13,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 	flowruntime "agentflow/internal/runtime"
 )
 
@@ -376,6 +379,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	if err := cmd.Start(); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("spawn %s: %v", argv[0], err)}
 	}
+	stopTracker := procwatch.StartTracker(cmd)
 	batcher.addLine("system", fmt.Sprintf("spawned pid=%d workspace=%s", cmd.Process.Pid, dir))
 	batcher.addObservation(domain.TelemetryEvent{Category: "process", Name: "process.started", Phase: "start", Message: fmt.Sprintf("spawned pid=%d workspace=%s", cmd.Process.Pid, dir)})
 
@@ -399,6 +403,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			terminateProcessGroup(cmd, processDone)
 			<-processDone
 		}
+		stopTracker()
 	}()
 
 	renewTicker := time.NewTicker(leaseRenewInterval)
@@ -607,42 +612,15 @@ func asExitError(err error, target **exec.ExitError) bool {
 }
 
 // setProcessGroup puts the CLI and all of its children into a new process
-// group so a cancel cannot leave orphaned shells or MCP servers behind.
+// group or Windows Job Object so a cancel cannot leave orphaned shells or MCP servers behind.
 func setProcessGroup(cmd *exec.Cmd) {
-	if runtime.GOOS == "windows" {
-		return
-	}
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.Setpgid = true
+	procwatch.ConfigureGroup(cmd)
 }
 
-// terminateProcessGroup sends SIGTERM to the whole group, waits a grace
-// period, then escalates to SIGKILL.
+// terminateProcessGroup terminates the whole process group/tree.
 // processDone belongs to the single Wait caller; termination must not reap it.
 func terminateProcessGroup(cmd *exec.Cmd, processDone <-chan struct{}) {
-	select {
-	case <-processDone:
-		return
-	default:
-	}
-	if cmd.Process == nil {
-		return
-	}
-	if runtime.GOOS == "windows" {
-		_ = cmd.Process.Kill()
-		return
-	}
-	pgid := -cmd.Process.Pid
-	_ = syscall.Kill(pgid, syscall.SIGTERM)
-	timer := time.NewTimer(cancelGrace)
-	defer timer.Stop()
-	select {
-	case <-processDone:
-	case <-timer.C:
-		_ = syscall.Kill(pgid, syscall.SIGKILL)
-	}
+	procwatch.TerminateGroup(cmd, cancelGrace, processDone)
 }
 
 func upsertProcessEnv(env []string, key, value string) []string {

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 物化并解析工作区内运行的 agentflow-gate-mcp 审批门禁二进制。
+
 package runtime
 
 import (
@@ -35,7 +39,15 @@ func materializeGateMCP(workspace, configRoot, binaryRel, resultPath, driver str
 	if err != nil {
 		return domain.MCPServerDefinition{}, fmt.Errorf("read gate MCP binary: %w", err)
 	}
-	binaryPath := filepath.Join(configRoot, "gate-mcp")
+	binaryName := "gate-mcp"
+	commandRel := filepath.ToSlash(binaryRel)
+	if targetOS == "windows" {
+		binaryName = "gate-mcp.exe"
+		if !strings.HasSuffix(strings.ToLower(commandRel), ".exe") {
+			commandRel += ".exe"
+		}
+	}
+	binaryPath := filepath.Join(configRoot, binaryName)
 	if err := writeManagedFile(workspace, binaryPath, raw, 0o700); err != nil {
 		return domain.MCPServerDefinition{}, err
 	}
@@ -43,7 +55,7 @@ func materializeGateMCP(workspace, configRoot, binaryRel, resultPath, driver str
 		ID:        gateMCPServerID,
 		Name:      "LoopForge Gate",
 		Transport: "stdio",
-		Command:   filepath.ToSlash(binaryRel),
+		Command:   commandRel,
 		Environment: map[string]string{
 			"AGENTFLOW_GATE_RESULT_PATH": resultPath,
 		},
@@ -55,7 +67,7 @@ func materializeGateMCP(workspace, configRoot, binaryRel, resultPath, driver str
 // cache the small helper on demand. A sidecar next to the current executable
 // is also accepted so installed runner machines need no Go toolchain.
 func resolveGateMCPBinary(targetOS, targetArch string) (string, error) {
-	if targetOS != "darwin" && targetOS != "linux" {
+	if targetOS != "darwin" && targetOS != "linux" && targetOS != "windows" {
 		return "", fmt.Errorf("unsupported gate MCP operating system %q", targetOS)
 	}
 	if targetArch != "amd64" && targetArch != "arm64" {
@@ -66,16 +78,29 @@ func resolveGateMCPBinary(targetOS, targetArch string) (string, error) {
 		if validExecutableFile(path) {
 			return path, nil
 		}
+		if targetOS == "windows" && !strings.HasSuffix(strings.ToLower(path), ".exe") && validExecutableFile(path+".exe") {
+			return path + ".exe", nil
+		}
 		return "", fmt.Errorf("gate MCP binary %s/%s is not deployed at %s", targetOS, targetArch, path)
 	}
 	if executable, err := os.Executable(); err == nil {
 		dir := filepath.Dir(executable)
-		for _, name := range []string{
+		candidates := []string{
 			fmt.Sprintf("agentflow-gate-mcp-%s-%s", targetOS, targetArch),
 			"agentflow-gate-mcp",
-		} {
+		}
+		if targetOS == "windows" {
+			candidates = []string{
+				fmt.Sprintf("agentflow-gate-mcp-%s-%s.exe", targetOS, targetArch),
+				fmt.Sprintf("agentflow-gate-mcp-%s-%s", targetOS, targetArch),
+				"agentflow-gate-mcp.exe",
+				"agentflow-gate-mcp",
+			}
+		}
+		for _, name := range candidates {
 			path := filepath.Join(dir, name)
-			if validExecutableFile(path) && (name != "agentflow-gate-mcp" || targetOS == goruntime.GOOS && targetArch == goruntime.GOARCH) {
+			isGeneric := name == "agentflow-gate-mcp" || name == "agentflow-gate-mcp.exe"
+			if validExecutableFile(path) && (!isGeneric || targetOS == goruntime.GOOS && targetArch == goruntime.GOARCH) {
 				return path, nil
 			}
 		}
@@ -86,7 +111,11 @@ func resolveGateMCPBinary(targetOS, targetArch string) (string, error) {
 	}
 	gateMCPBuildMu.Lock()
 	defer gateMCPBuildMu.Unlock()
-	cache := filepath.Join(os.TempDir(), fmt.Sprintf("agentflow-gate-mcp-%s-%s", targetOS, targetArch))
+	ext := ""
+	if targetOS == "windows" {
+		ext = ".exe"
+	}
+	cache := filepath.Join(os.TempDir(), fmt.Sprintf("agentflow-gate-mcp-%s-%s%s", targetOS, targetArch, ext))
 	if !buildArtifactFresh(cache, root) {
 		build := exec.Command("go", "build", "-o", cache, "./cmd/agentflow-gate-mcp")
 		build.Dir = root

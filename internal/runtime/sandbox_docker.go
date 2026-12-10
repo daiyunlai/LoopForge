@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 实现 Docker 容器沙箱的生命周期管理、命令执行与资源隔离。
+
 package runtime
 
 import (
@@ -287,7 +291,7 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 	}
 	defer release()
 	userSpec := ""
-	if os.Geteuid() != 0 {
+	if os.Geteuid() > 0 {
 		configured, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Config.User}}", image).CombinedOutput()
 		if err != nil {
 			return "", fmt.Errorf("%w: inspect sandbox image user: %w: %s", errProcessNotStarted, err, strings.TrimSpace(string(configured)))
@@ -1036,7 +1040,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 	// Run default/root images as that user so both modes can use the same
 	// workspace and leave files the service can clean up. Keep explicit
 	// non-root image users.
-	if os.Geteuid() != 0 {
+	if os.Geteuid() > 0 {
 		configured, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Config.User}}", image).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("inspect sandbox image user: %w: %s", err, strings.TrimSpace(string(configured)))

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 在服务端或远程执行机器上准备并编译 Agent 执行命令。
+
 package runtime
 
 import (
@@ -106,7 +110,7 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		for key, value := range sandboxIsolationEnv(sb) {
 			overlay[key] = value
 		}
-		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt {
+		if driver == "local" || driver == domain.SandboxDriverBwrap || driver == domain.SandboxDriverSeatbelt || driver == domain.SandboxDriverWinJob {
 			ceiling := filepath.Dir(sb.Workspace())
 			// A conversation CLI runs at <ConversationRoot>/ws, which the
 			// run workspace's parent does not cover; sandboxes that enforce

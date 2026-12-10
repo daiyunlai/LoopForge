@@ -1,10 +1,13 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理工作区目录跨进程互斥文件锁。
+
 package runtime
 
 import (
 	"context"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -30,17 +33,17 @@ func (m *Manager) acquireLock(ctx context.Context, id string) (*os.File, error) 
 }
 
 func flockExclusive(ctx context.Context, f *os.File) error {
-	return flock(ctx, f, syscall.LOCK_EX)
+	return flock(ctx, f, true)
 }
 
-func flock(ctx context.Context, f *os.File, mode int) error {
+func flock(ctx context.Context, f *os.File, exclusive bool) error {
 	for {
-		err := syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
-		if err == nil {
-			return nil
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
+		locked, err := tryFlockFile(f, exclusive)
+		if err != nil {
 			return err
+		}
+		if locked {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -54,7 +57,7 @@ func unlockFile(f *os.File) error {
 	if f == nil {
 		return nil
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = funlockFile(f)
 	return f.Close()
 }
 
@@ -68,10 +71,10 @@ func (m *Manager) workspaceInUse(name string) bool {
 		return false
 	}
 	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err != nil {
+	locked, err := tryFlockFile(f, true)
+	if err != nil || !locked {
 		return true
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = funlockFile(f)
 	return false
 }

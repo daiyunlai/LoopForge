@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:38:00 +08:00
+// Description: 读取并校验 Git 工作树元信息文件，防止路径逃逸。
+
 package gitwork
 
 import (
@@ -7,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 const baselineName = "agentflow-baseline"
@@ -138,7 +141,7 @@ func realWorkspaceDirectory(workspace *os.Root, path string) error {
 }
 
 func readMetadataFile(workspace *os.Root, path string, limit int64) (string, error) {
-	file, err := workspace.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := openWorkspaceReadOnlyNoFollow(workspace, path)
 	if err != nil {
 		return "", err
 	}

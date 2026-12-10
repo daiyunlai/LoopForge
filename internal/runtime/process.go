@@ -1,7 +1,12 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 统一执行沙箱内命令进程、流式采集输出、管理协议桥接与进程树回收。
+
 package runtime
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 	"bytes"
 	"context"
 	"errors"
@@ -85,6 +90,10 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 	// event always precedes the first output line.
 	mu.Lock()
 	err := cmd.Start()
+	stopTracker := func() {}
+	if err == nil && command.OwnProcessGroup {
+		stopTracker = procwatch.StartTracker(cmd)
+	}
 	if err == nil && sink != nil {
 		sink(domain.TelemetryEvent{Category: "process", Name: "process.started", Timestamp: time.Now().UTC(), Phase: "start", Message: compactCommand(cmd.Args, command.credentialEnvKeys...), Attributes: map[string]any{"pid": cmd.Process.Pid}})
 	}
@@ -98,16 +107,14 @@ func runCommand(cmd *exec.Cmd, sink EventSink, commands ...CommandSpec) (string,
 		sink(domain.TelemetryEvent{Category: "process", Name: "process.start_failed", Timestamp: time.Now().UTC(), Phase: "start", Level: "error", Message: err.Error()})
 	}
 	if err != nil && cmd.Process == nil {
-		if errors.Is(err, syscall.E2BIG) {
+		if isArgTooLongError(err) {
 			// Retrying with the same input fails again; name the limit so the
 			// diagnostic points at the oversized argument, not the CLI.
 			err = fmt.Errorf("%w (a single argument exceeds the ~128KiB kernel limit; pass long prompts on stdin or in a file)", err)
 		}
 		err = fmt.Errorf("%w: %w", errProcessNotStarted, err)
 	}
-	if cmd.Process != nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
+	stopTracker()
 	outputIncomplete := errors.Is(err, exec.ErrWaitDelay)
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil

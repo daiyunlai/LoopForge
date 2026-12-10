@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:35:00 +08:00
+// Description: 定义执行机器（Runner）领域模型、版本能力与沙箱支持判断。
+
 package domain
 
 import (
@@ -131,7 +135,8 @@ func (r Runner) SupportsNativeSandbox(driver string) bool {
 	os := strings.ToLower(strings.TrimSpace(r.OS))
 	resolved, err := ResolveSandboxDriver(driver, os)
 	return err == nil && (resolved == SandboxDriverSeatbelt && os == "darwin" ||
-		resolved == SandboxDriverBwrap && os == "linux")
+		resolved == SandboxDriverBwrap && os == "linux" ||
+		resolved == SandboxDriverWinJob && os == "windows")
 }
 
 func (r Runner) SupportsConversationWorkspace() bool {

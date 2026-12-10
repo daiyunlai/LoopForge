@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 提供工作区内的纯 HTTP Git 转发入口，防止凭证跟随重定向泄露。
+
 package runtime
 
 import (
@@ -7,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"agentflow/internal/gitwork"
 )
@@ -68,7 +71,7 @@ func workspacePlainHTTPHost(authority string) string {
 }
 
 func execWorkspaceGit(path string, args, env []string) int {
-	if err := syscall.Exec(path, append([]string{path}, args...), env); err != nil {
+	if err := execReplaceProcess(path, append([]string{path}, args...), env); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(os.Stderr, "git: executable not found: %s\n", path)
 			return 127

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理 SOP 模式下 Codex 项目信任配置与安全路径解析。
+
 package runtime
 
 import (
@@ -7,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -173,7 +176,7 @@ func readCodexGitPath(path, prefix string) string {
 	const maxFileSize = 64 << 10
 	// Git metadata must be a small regular file. Avoid following a symlink or
 	// blocking on a special file even if metadata changes during discovery.
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := openRegularNoFollow(path)
 	if err != nil {
 		return ""
 	}

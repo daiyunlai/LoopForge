@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 管理执行机器上的持久化对话进程池、凭证中继与路径映射。
+
 package runtime
 
 import (
@@ -283,7 +287,7 @@ func (p *ConversationProcessPool) Handle(ctx context.Context, root, workspace st
 			}
 			data := file.Data
 			if file.Rewrite && req.SourceRoot != "" {
-				data = []byte(strings.ReplaceAll(string(data), req.SourceRoot, root))
+				data = []byte(conversationRemap(string(data), req.SourceRoot, root))
 			}
 			if err := os.WriteFile(target, data, os.FileMode(file.Mode)&0777); err != nil {
 				return ConversationProcessResult{}, err
@@ -630,7 +634,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 				return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: err}
 			}
 		}
-		if profile.Driver != domain.SandboxDriverDocker && profile.Driver != domain.SandboxDriverBwrap && profile.Driver != domain.SandboxDriverSeatbelt {
+		if profile.Driver != domain.SandboxDriverDocker && profile.Driver != domain.SandboxDriverBwrap && profile.Driver != domain.SandboxDriverSeatbelt && profile.Driver != domain.SandboxDriverWinJob {
 			return ConversationProcessResult{}, &ConversationWorkspaceSetupError{Cause: errors.New("对话工作区只支持 Docker 或 native 沙箱")}
 		}
 		resolved := *spec
@@ -684,9 +688,10 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	command.AgentCLI.SystemPromptFile = conversationRemap(command.AgentCLI.SystemPromptFile, req.SourceRoot, root)
 	command.AgentCLI.PromptFile = conversationRemap(command.AgentCLI.PromptFile, req.SourceRoot, root)
 	command.WorkingDir = filepath.Join(root, "ws")
-	if spec != nil && spec.Profile.Driver == domain.SandboxDriverSeatbelt {
-		// macOS seatbelt has no mount namespace to map <root>/ws onto the run
-		// workspace, so point the sandboxed CLI directly at the run workspace.
+	if spec != nil && (spec.Profile.Driver == domain.SandboxDriverSeatbelt || spec.Profile.Driver == domain.SandboxDriverWinJob) {
+		// macOS seatbelt and Windows winjob have no mount namespace to map
+		// <root>/ws onto the run workspace, so point the sandboxed CLI directly
+		// at the run workspace.
 		switch {
 		case sb != nil && strings.TrimSpace(sb.Workspace()) != "":
 			command.WorkingDir = sb.Workspace()
@@ -734,7 +739,13 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	// Some CLIs continue after a hook interpreter cannot be spawned. Both
 	// the platform guard and the native approval hook must fail closed.
 	if (spec == nil || spec.Profile.Driver != domain.SandboxDriverDocker) && (command.Provider == AgentCLIKimi || command.Provider == "codex" || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode) {
-		check := exec.CommandContext(procCtx, "python3", "-c", "import json,urllib.request")
+		pythonBin := "python3"
+		if goruntime.GOOS == "windows" {
+			if _, lookErr := exec.LookPath("python3"); lookErr != nil {
+				pythonBin = "python"
+			}
+		}
+		check := exec.CommandContext(procCtx, pythonBin, "-c", "import json,urllib.request")
 		if err = check.Run(); err != nil {
 			return ConversationProcessResult{}, fmt.Errorf("原生工具审批需要 Python3：%w", err)
 		}
@@ -1147,6 +1158,9 @@ func replaceConversationGateway(root, source, target string) error {
 func conversationRemap(value, source, target string) string {
 	if source == "" {
 		return value
+	}
+	if goruntime.GOOS == "windows" && strings.HasPrefix(source, "/") {
+		target = filepath.ToSlash(target)
 	}
 	return strings.ReplaceAll(value, source, target)
 }

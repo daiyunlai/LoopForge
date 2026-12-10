@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 管理工作区内自动安装型 stdio MCP 服务运行时环境。
+
 package runtime
 
 import (
@@ -32,7 +36,7 @@ func MCPRuntimeWorkingDirectory(server domain.MCPServerDefinition) string {
 func managedMCPProcessRuntime(server domain.MCPServerDefinition, driver string) bool {
 	driver = strings.ToLower(strings.TrimSpace(driver))
 	transport := strings.ToLower(strings.TrimSpace(server.Transport))
-	return (driver == "seatbelt" || driver == "bwrap") &&
+	return (driver == "seatbelt" || driver == "bwrap" || driver == "winjob") &&
 		(transport == "" || transport == "stdio") &&
 		(len(server.FileRefs) > 0 || strings.TrimSpace(server.InstallScript) != "")
 }

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 配置对话工作区容器/原生进程沙箱及工具审批守卫挂载。
+
 package runtime
 
 import (
@@ -54,7 +58,7 @@ func ConfigureConversationSandbox(ctx context.Context, sandbox Sandbox, root str
 // the CLI keeps cwd on the run workspace while seatbelt grants writes only to
 // the run workspace, temps, and <root>/home with approval hooks write-protected.
 func configureProcessConversationSandbox(s *processSandbox, root string) error {
-	if s.driver != "bwrap" && s.driver != "seatbelt" {
+	if s.driver != "bwrap" && s.driver != "seatbelt" && s.driver != "winjob" {
 		return fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
 	}
 	if err := os.MkdirAll(filepath.Join(root, "home"), 0700); err != nil {

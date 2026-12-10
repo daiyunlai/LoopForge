@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 管理运行级沙箱生命周期、工作区租约与多驱动创建分发。
+
 package runtime
 
 import (
@@ -532,6 +536,8 @@ func createDriverSandbox(ctx context.Context, kind, id, workspace string, profil
 		return createSeatbelt(id, workspace, profile, requirements)
 	case "bwrap":
 		return createBwrap(id, workspace, profile, requirements)
+	case domain.SandboxDriverWinJob:
+		return createWinJob(id, workspace, profile, requirements)
 	case "docker":
 		return createDocker(ctx, id, workspace, profile, requirements, dockerfile)
 	default:

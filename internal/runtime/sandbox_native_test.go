@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 验证各操作系统下原生轻量沙箱驱动解析与路径隔离行为的单测。
+
 package runtime
 
 import (
@@ -160,6 +164,7 @@ func TestNativeSandboxResolvesPerOS(t *testing.T) {
 		{"native", "darwin", "seatbelt"},
 		{"native", "linux", "bwrap"},
 		{" native ", "Linux", "bwrap"},
+		{"native", "windows", "winjob"},
 		{"native", "", "native"},
 		{"docker", "linux", "docker"},
 		{"local", "darwin", "local"},
@@ -170,8 +175,8 @@ func TestNativeSandboxResolvesPerOS(t *testing.T) {
 			t.Fatalf("ResolveSandboxDriver(%q, %q) = %q, %v; want %q", tc.driver, tc.goos, got, err, tc.want)
 		}
 	}
-	if _, err := domain.ResolveSandboxDriver("native", "windows"); err == nil {
-		t.Fatal("native on windows must fail")
+	if _, err := domain.ResolveSandboxDriver("native", "plan9"); err == nil {
+		t.Fatal("native on unsupported os must fail")
 	}
 }
 

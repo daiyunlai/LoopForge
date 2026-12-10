@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:55:00 +08:00
+// Description: 实现 Runner 主程序及配套 Gate MCP / Docker Helper 的在线自更新与替换逻辑。
+
 package runner
 
 import (
@@ -224,7 +228,7 @@ func (d *Daemon) checkCompanionBinaryUpdate(ctx context.Context, name, endpoint,
 	if current != localHash {
 		return fmt.Errorf("%s executable changed during update", name)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replaceRunnerExecutable(tmp, path); err != nil {
 		return fmt.Errorf("replace %s executable: %w", name, err)
 	}
 	log.Printf("%s update installed (%s) at %s", name, metadata.SHA256[:12], path)
@@ -315,7 +319,7 @@ func (d *Daemon) installRunnerUpdate(ctx context.Context, binary string) (bool, 
 	} else if current != localHash {
 		return false, errors.New("runner executable changed during update")
 	}
-	if err := os.Rename(tmp, binary); err != nil {
+	if err := replaceRunnerExecutable(tmp, binary); err != nil {
 		return false, fmt.Errorf("replace runner executable: %w", err)
 	}
 	d.updateReady.Store(true)
@@ -414,4 +418,46 @@ func hashFile(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func replaceRunnerExecutable(tmp, target string) error {
+	if runtime.GOOS != "windows" {
+		return os.Rename(tmp, target)
+	}
+	if _, err := os.Stat(target); err == nil {
+		backup := fmt.Sprintf("%s.old.%d", target, os.Getpid())
+		_ = os.Remove(backup)
+		if err := os.Rename(target, backup); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, target); err != nil {
+			_ = os.Rename(backup, target)
+			return err
+		}
+		_ = os.Remove(backup)
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+// CleanupStaleExecutables removes leftover ".old.*" runner binaries left by a
+// prior Windows self-update once the old process has exited.
+func CleanupStaleExecutables() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(exe)
+	prefix := filepath.Base(exe) + ".old"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }

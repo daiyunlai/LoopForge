@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 解析并租用平台托管的 Agent CLI 可执行文件版本。
+
 package runtime
 
 import (
@@ -27,7 +31,7 @@ func explicitNativeCLIPath(provider string) string {
 // connected runners resolve the CLI on their own execution machines.
 func pinNativeExecutorCLI(ctx context.Context, driver, runID string, executor domain.ExecutorDefinition) (string, *managedcli.ClaimLease, error) {
 	switch driver {
-	case "local", "seatbelt", "bwrap":
+	case "local", "seatbelt", "bwrap", "winjob":
 	default:
 		return "", nil, nil
 	}

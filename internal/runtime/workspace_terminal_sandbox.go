@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 提供沙箱内交互式终端命令构造与环境一致性指纹计算。
+
 package runtime
 
 import (
@@ -12,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"agentflow/internal/domain"
@@ -228,7 +231,7 @@ func filesystemEnvironmentIdentity(workspace, driver string, environment map[str
 	if err != nil {
 		return "", err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
+	dev, ino, ok := fileIdentityNumbers(info)
 	if !ok {
 		return "", fmt.Errorf("workspace filesystem identity unavailable")
 	}
@@ -239,7 +242,7 @@ func filesystemEnvironmentIdentity(workspace, driver string, environment map[str
 		Inode        uint64
 		Environment  map[string]string
 		ProcessEpoch string
-	}{driver, filepath.Clean(workspace), uint64(stat.Dev), stat.Ino, environment, terminalProcessEnvironmentEpoch()})
+	}{driver, filepath.Clean(workspace), dev, ino, environment, terminalProcessEnvironmentEpoch()})
 	if err != nil {
 		return "", err
 	}

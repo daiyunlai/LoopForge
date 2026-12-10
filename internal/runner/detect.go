@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:55:00 +08:00
+// Description: 扫描执行机器本机安装的 Agent CLI 工具并构建非交互调用参数。
+
 package runner
 
 import (
@@ -65,6 +69,35 @@ const mockProviderKind = "mock"
 // finds ~/.local/bin, Homebrew, or nvm-installed CLIs).
 func extraSearchPaths() []string {
 	home, err := os.UserHomeDir()
+	if goruntime.GOOS == "windows" {
+		var paths []string
+		for _, candidate := range []string{
+			os.Getenv("APPDATA"),
+			os.Getenv("LOCALAPPDATA"),
+			os.Getenv("NVM_SYMLINK"),
+		} {
+			if strings.TrimSpace(candidate) == "" {
+				continue
+			}
+			switch candidate {
+			case os.Getenv("APPDATA"):
+				paths = append(paths, filepath.Join(candidate, "npm"))
+			case os.Getenv("LOCALAPPDATA"):
+				paths = append(paths, filepath.Join(candidate, "Microsoft", "WinGet", "Links"))
+			default:
+				paths = append(paths, candidate)
+			}
+		}
+		if err == nil && strings.TrimSpace(home) != "" {
+			paths = append(paths,
+				filepath.Join(home, "AppData", "Roaming", "npm"),
+				filepath.Join(home, ".nvmd", "bin"),
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, "scoop", "shims"),
+			)
+		}
+		return paths
+	}
 	if err != nil || strings.TrimSpace(home) == "" {
 		return nil
 	}
@@ -92,8 +125,17 @@ func lookupCLI(binary string) (string, bool) {
 		return path, true
 	}
 	for _, dir := range extraSearchPaths() {
+		if goruntime.GOOS == "windows" && filepath.Ext(binary) == "" {
+			for _, ext := range []string{".exe", ".cmd", ".bat"} {
+				candidate := filepath.Join(dir, binary+ext)
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+					return candidate, true
+				}
+			}
+			continue
+		}
 		candidate := filepath.Join(dir, binary)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && (goruntime.GOOS == "windows" || info.Mode()&0o111 != 0) {
 			return candidate, true
 		}
 	}

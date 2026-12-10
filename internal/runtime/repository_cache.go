@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理宿主机裸仓库缓存根目录与原生沙箱驱动判定。
+
 package runtime
 
 import (
@@ -8,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
@@ -28,7 +31,7 @@ func SetRepositoryCacheRoot(workspaceRoot string) error {
 	if err != nil {
 		return err
 	}
-	parent := fmt.Sprintf("/tmp/.loopforge-repository-cache-%d", os.Geteuid())
+	parent := defaultRepositoryCacheParent()
 	if err := os.Mkdir(parent, 0o700); err != nil && !os.IsExist(err) {
 		return err
 	}
@@ -36,8 +39,7 @@ func SetRepositoryCacheRoot(workspaceRoot string) error {
 	if err != nil {
 		return err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(stat.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+	if !isOwnedPrivateDir(info, 0o077) {
 		return fmt.Errorf("repository cache directory must be private and owned by the running user")
 	}
 	scope := sha256.Sum256([]byte(workspace))
@@ -55,7 +57,7 @@ func RepositoryCacheRoot() string {
 // workspaces see the host filesystem read-only.
 func NativeSandboxDriver(driver string) bool {
 	switch strings.TrimSpace(driver) {
-	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap:
+	case domain.SandboxDriverNative, domain.SandboxDriverSeatbelt, domain.SandboxDriverBwrap, domain.SandboxDriverWinJob:
 		return true
 	}
 	return false

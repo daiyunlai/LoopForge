@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 构建 Codex 执行器的物化配置、沙箱边界参数及认证环境。
+
 package runtime
 
 import (
@@ -48,7 +52,7 @@ func (codexProvider) Prepare(in providerInvocation) (CommandSpec, error) {
 	}
 	// A private CODEX_HOME keeps the host login and config out of the run.
 	// Current Codex rejects --ignore-user-config and --ignore-rules.
-	if in.Driver == "docker" || in.Driver == "bwrap" || in.Driver == "seatbelt" {
+	if in.Driver == "docker" || in.Driver == "bwrap" || in.Driver == "seatbelt" || in.Driver == "winjob" {
 		// Docker, bwrap and seatbelt are the isolation boundary. Codex's own
 		// sandbox cannot nest inside them: bubblewrap cannot create another user
 		// namespace, and macOS rejects a second seatbelt profile with

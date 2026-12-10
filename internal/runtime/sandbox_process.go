@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 实现宿主机进程沙箱（seatbelt、bwrap 与 Windows winjob）的构造与执行。
+
 package runtime
 
 import (
@@ -14,10 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 )
 
 func appendEnvironment(base []string, overlays ...map[string]string) []string {
@@ -124,6 +128,13 @@ func createBwrap(id, workspace string, profile domain.SandboxProfile, requiremen
 	return createProcessSandbox("bwrap", "linux", "Linux", "bwrap", id, workspace, profile, requirements)
 }
 
+func createWinJob(id, workspace string, profile domain.SandboxProfile, requirements SandboxRequirements) (Sandbox, error) {
+	if goruntime.GOOS != "windows" {
+		return nil, fmt.Errorf("%s sandbox requires Windows", domain.SandboxDriverWinJob)
+	}
+	return &processSandbox{id: id, workspace: workspace, driver: domain.SandboxDriverWinJob, profile: profile, requirements: requirements}, nil
+}
+
 var nativeSandboxProbe struct {
 	sync.Mutex
 	binary    string
@@ -145,6 +156,8 @@ func NativeSandboxAvailable(driver string) bool {
 		binary, err = processSandboxBinary("seatbelt", "darwin", "macOS", "sandbox-exec")
 	case domain.SandboxDriverBwrap:
 		binary, err = processSandboxBinary("bwrap", "linux", "Linux", "bwrap")
+	case domain.SandboxDriverWinJob:
+		return goruntime.GOOS == "windows" && procwatch.JobObjectSupported()
 	default:
 		return false
 	}
@@ -261,6 +274,8 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 		}
 		args = append(args, command.Argv...)
 		cmd = exec.CommandContext(ctx, s.binary, args...)
+	case domain.SandboxDriverWinJob:
+		cmd = exec.CommandContext(ctx, command.Argv[0], command.Argv[1:]...)
 	default:
 		return nil, fmt.Errorf("unsupported process sandbox %q", s.driver)
 	}
@@ -281,14 +296,8 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	}
 	if command.OwnProcessGroup {
 		// A conversation CLI is stopped with its whole process group; bwrap's
-		// own PID namespace then takes every descendant down with it.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error {
-			if cmd.Process == nil {
-				return nil
-			}
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+		// own PID namespace and Windows Job Objects take descendants down too.
+		procwatch.ConfigureGroup(cmd)
 	}
 	switch s.driver {
 	case "seatbelt":

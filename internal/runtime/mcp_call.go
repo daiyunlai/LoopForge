@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 物化工作区脚本节点 MCP 调用辅助工具与跨平台垫片脚本。
+
 package runtime
 
 import (
@@ -79,17 +83,24 @@ func PrepareMCPCall(ctx context.Context, sandbox Sandbox, workspace string, serv
 	if err := writeManagedFile(workspace, configHost, raw, 0o600); err != nil {
 		return nil, fmt.Errorf("write mcp call config: %w", err)
 	}
-	helperHost := filepath.Join(hostBin, "agentflow-helper")
+	helperName := "agentflow-helper"
+	wrapperName := "agentflow"
+	windowsNative := driver != "docker" && goruntime.GOOS == "windows"
+	if windowsNative {
+		helperName = "agentflow-helper.exe"
+		wrapperName = "agentflow.cmd"
+	}
+	helperHost := filepath.Join(hostBin, helperName)
 	if err := installMCPCallHelperForSandbox(ctx, sandbox, workspace, helperHost); err != nil {
 		return nil, err
 	}
-	wrapperHost := filepath.Join(hostBin, "agentflow")
+	wrapperHost := filepath.Join(hostBin, wrapperName)
 	self, _ := os.Executable()
 	helperExec := helperHost
 	configEnv := configHost
 	wrapperEnv := wrapperHost
 	fallback := strings.TrimSpace(self)
-	if sandboxDriver(sandbox) == "docker" {
+	if driver == "docker" {
 		// The container only bind-mounts the workspace. The host platform
 		// binary (AGENTFLOW_BIN on the CVM) is not on that filesystem.
 		helperExec = mcpCallGuestPath("bin/agentflow-helper")
@@ -97,7 +108,11 @@ func PrepareMCPCall(ctx context.Context, sandbox Sandbox, workspace string, serv
 		wrapperEnv = mcpCallGuestPath("bin/agentflow")
 		fallback = ""
 	}
-	if err := writeManagedFile(workspace, wrapperHost, []byte(mcpCallWrapperScript(helperExec, fallback)), 0o700); err != nil {
+	wrapperContent := mcpCallWrapperScript(helperExec, fallback)
+	if windowsNative {
+		wrapperContent = "@echo off\r\n\"" + helperExec + "\" %*\r\n"
+	}
+	if err := writeManagedFile(workspace, wrapperHost, []byte(wrapperContent), 0o700); err != nil {
 		return nil, fmt.Errorf("write mcp call wrapper: %w", err)
 	}
 	return map[string]string{
@@ -316,7 +331,8 @@ fi
 // Local unisolated processes never rewrite PATH (the user's execution machine
 // would inherit it); they get a shell function instead.
 func BindMCPCallArgv(sandbox Sandbox, argv []string) []string {
-	if sandboxDriver(sandbox) == "docker" {
+	driver := sandboxDriver(sandbox)
+	if driver == "docker" || (goruntime.GOOS == "windows" && driver != "docker") {
 		return argv
 	}
 	if sandboxIsolatesProcess(sandbox) {

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:50:00 +08:00
+// Description: 准备跨沙箱受控 Git 工具链、凭据垫片与独立分发快照。
+
 package runtime
 
 import (
@@ -9,8 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
-	"syscall"
 )
 
 const dockerGitToolsMount = "/run/loopforge-git"
@@ -54,8 +58,7 @@ func ensureRunnerGitDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(owner.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
+	if !isOwnedPrivateDir(info, 0o022) {
 		return fmt.Errorf("Git helper directory must be owned by the Runner: %s", dir)
 	}
 	return nil
@@ -114,12 +117,14 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 			return "", "", err
 		}
 		var git string
-		if plainHTTP {
+		if plainHTTP && goruntime.GOOS != "windows" {
 			git, err = exec.LookPath("git")
 			if err != nil && !errors.Is(err, exec.ErrNotFound) {
 				return "", "", err
 			}
 			plainHTTP = git != ""
+		} else if goruntime.GOOS == "windows" {
+			plainHTTP = false
 		}
 		host, err = prepareNativeGitDistribution(ctx, host, git)
 		if err != nil {
@@ -127,12 +132,17 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		}
 		root = host
 	}
+	windowsNative := docker == nil && goruntime.GOOS == "windows"
 	if err := installWorkspaceGitHelper(ctx, sandbox, host); err != nil {
 		return "", "", err
 	}
-	helper := filepath.Join(root, "bin", "agentflow-helper")
+	helperName := "agentflow-helper"
+	if windowsNative {
+		helperName = "agentflow-helper.exe"
+	}
+	helper := filepath.Join(root, "bin", helperName)
 	for _, name := range []string{"gh", "glab"} {
-		if err := writeWorkspaceGitShim(host, filepath.Join("bin", name), helper, "cli-shim "+name); err != nil {
+		if err := writeWorkspaceGitShim(host, filepath.Join("bin", name), helper, "cli-shim "+name, windowsNative); err != nil {
 			return "", "", err
 		}
 	}
@@ -140,7 +150,7 @@ func prepareWorkspaceGitTools(ctx context.Context, sandbox Sandbox, workspace st
 		if err := ensureRunnerGitDir(filepath.Join(host, workspaceGitHTTPBin)); err != nil {
 			return "", "", err
 		}
-		if err := writeWorkspaceGitShim(host, filepath.Join(workspaceGitHTTPBin, "git"), helper, "git-workspace"); err != nil {
+		if err := writeWorkspaceGitShim(host, filepath.Join(workspaceGitHTTPBin, "git"), helper, "git-workspace", false); err != nil {
 			return "", "", err
 		}
 		httpBin = filepath.Join(root, workspaceGitHTTPBin)
@@ -153,12 +163,25 @@ func installWorkspaceGitHelper(ctx context.Context, sandbox Sandbox, root string
 	if err := ensureRunnerGitDir(bin); err != nil {
 		return err
 	}
-	return installMCPCallHelperForSandbox(ctx, sandbox, root, filepath.Join(bin, "agentflow-helper"))
+	name := "agentflow-helper"
+	if sandboxDriver(sandbox) != "docker" && goruntime.GOOS == "windows" {
+		name = "agentflow-helper.exe"
+	}
+	return installMCPCallHelperForSandbox(ctx, sandbox, root, filepath.Join(bin, name))
 }
 
-func writeWorkspaceGitShim(root, rel, helper, command string) error {
+func writeWorkspaceGitShim(root, rel, helper, command string, windowsNative bool) error {
 	script := "#!/bin/sh\nexec " + shellSingleQuote(helper) + " " + command + " \"$@\"\n"
-	return writeManagedFile(root, filepath.Join(root, rel), []byte(script), 0o755)
+	if err := writeManagedFile(root, filepath.Join(root, rel), []byte(script), 0o755); err != nil {
+		return err
+	}
+	if windowsNative {
+		cmdScript := "@echo off\r\n\"" + helper + "\" " + command + " %*\r\n"
+		if err := writeManagedFile(root, filepath.Join(root, rel+".cmd"), []byte(cmdScript), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func prepareNativeGitDistribution(ctx context.Context, root, git string) (string, error) {
@@ -192,7 +215,7 @@ func prepareNativeGitDistribution(ctx context.Context, root, git string) (string
 		if out, err := exec.CommandContext(ctx, "sh", "-ec", copyGitDistribution, "loopforge-git-install", stage, git, installed).CombinedOutput(); err != nil {
 			return fmt.Errorf("copy installed Git helpers: %w: %s", err, strings.TrimSpace(string(out)))
 		}
-		return writeWorkspaceGitShim(stage, "exec/git-remote-http", filepath.Join(dir, "bin", "agentflow-helper"), "git-remote-http")
+		return writeWorkspaceGitShim(stage, "exec/git-remote-http", filepath.Join(dir, "bin", "agentflow-helper"), "git-remote-http", false)
 	}); err != nil {
 		return "", err
 	}
@@ -247,9 +270,12 @@ func prepareDockerGitDistribution(ctx context.Context, root, imageID string) err
 	key := sha256.Sum256([]byte(imageID))
 	name := fmt.Sprintf("image-%x", key[:16])
 	if err := publishGitDistribution(filepath.Join(root, name), func(stage string) error {
-		args := []string{"run", "--rm", "--network", "none", "--read-only", "--cap-drop=ALL", "--security-opt", "no-new-privileges",
-			"--user", fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), "--mount", "type=bind,src=" + stage + ",dst=/git-install",
-			"--entrypoint", "sh", imageID, "-ec", copyGitDistribution, "loopforge-git-install", "/git-install"}
+		args := []string{"run", "--rm", "--network", "none", "--read-only", "--cap-drop=ALL", "--security-opt", "no-new-privileges"}
+		if os.Geteuid() > 0 {
+			args = append(args, "--user", fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()))
+		}
+		args = append(args, "--mount", "type=bind,src="+stage+",dst=/git-install",
+			"--entrypoint", "sh", imageID, "-ec", copyGitDistribution, "loopforge-git-install", "/git-install")
 		if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("copy Git helpers from sandbox image: %w: %s", err, strings.TrimSpace(string(out)))
 		}
@@ -259,7 +285,7 @@ func prepareDockerGitDistribution(ctx context.Context, root, imageID string) err
 			}
 			return err
 		}
-		return writeWorkspaceGitShim(stage, "exec/git-remote-http", dockerGitToolsMount+"/bin/agentflow-helper", "git-remote-http")
+		return writeWorkspaceGitShim(stage, "exec/git-remote-http", dockerGitToolsMount+"/bin/agentflow-helper", "git-remote-http", false)
 	}); err != nil {
 		return err
 	}

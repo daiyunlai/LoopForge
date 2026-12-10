@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 21:45:00 +08:00
+// Description: 管理 Docker 沙箱依赖下载缓存目录及权限校验。
+
 package runtime
 
 import (
@@ -9,8 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"agentflow/internal/domain"
@@ -139,8 +143,10 @@ func makePrivateDependencyCacheDirectory(path string) error {
 }
 
 func privateDependencyCacheDirectory(info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && int(stat.Uid) == os.Geteuid() && info.IsDir() && info.Mode().Perm() == 0700
+	if !isOwnedPrivateDir(info, 0o077) {
+		return false
+	}
+	return goruntime.GOOS == "windows" || info.Mode().Perm() == 0o700
 }
 
 func (s *dockerSandbox) matchesDependencyCacheMount(source, image string) bool {
