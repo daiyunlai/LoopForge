@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:32:00 +08:00
+// Description: 执行机器（Runner）注册、状态查询、绑定码签发及任务调度接口。
+
 package httpapi
 
 import (
@@ -318,6 +322,9 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		"minRunnerVersion":                  domain.RunnerVersionDefaultSelection,
 		"minPrivilegedSandboxRunnerVersion": domain.RunnerVersionPrivilegedSandbox,
 	}
+	if platform.CanEditLimit {
+		result["poolRunners"] = h.repo.PoolRunners(h.activeCloudPoolLabel())
+	}
 	if projectID != "" {
 		result["personalRunnerId"] = defaults.PersonalRunnerID
 		result["projectRunnerId"] = defaults.ProjectRunnerID
@@ -346,6 +353,18 @@ func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID st
 		if h.engine.PlatformRunnerOnline(projectID) {
 			status.Status = domain.RunnerStatusOnline
 		}
+	}
+	if canEdit {
+		configured, required := h.effectiveCloudPoolState()
+		switch {
+		case configured && required:
+			status.CloudPoolMode = domain.CloudPoolModeRequired
+		case configured:
+			status.CloudPoolMode = domain.CloudPoolModePrefer
+		default:
+			status.CloudPoolMode = domain.CloudPoolModeOff
+		}
+		status.CloudPoolRequired = required
 	}
 	return status, nil
 }
@@ -408,7 +427,19 @@ func (h *runnersHandlers) runnerNameSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "执行机器名称须为 1 到 120 个字符，且不能包含控制字符"})
 		return
 	}
-	if err := h.repo.SetRunnerDisplayName(strings.TrimSpace(c.Param("id")), user.ID, name); err != nil {
+	id := strings.TrimSpace(c.Param("id"))
+	if existing, found := h.repo.Runner(id); found && existing.OwnerUserID == 0 {
+		if !h.platformAdminWrite(c) {
+			return
+		}
+		if err := h.repo.SetPlatformRunnerDisplayName(id, name); err != nil {
+			runnerPreferenceError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"name": name})
+		return
+	}
+	if err := h.repo.SetRunnerDisplayName(id, user.ID, name); err != nil {
 		runnerPreferenceError(c, err)
 		return
 	}
@@ -429,7 +460,11 @@ func (h *runnersHandlers) runnerRemove(c *gin.Context) {
 		c.JSON(http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
-	if runner.OwnerUserID != user.ID {
+	if runner.OwnerUserID == 0 {
+		if !h.platformAdminWrite(c) {
+			return
+		}
+	} else if runner.OwnerUserID != user.ID {
 		c.JSON(http.StatusForbidden, map[string]string{"error": "只能移除自己绑定的执行机器"})
 		return
 	}
@@ -708,6 +743,8 @@ const runnerBindCodePrefix = "bind-"
 
 type runnerBindCode struct {
 	userID    int64
+	pool      bool
+	actorID   int64
 	expiresAt time.Time
 }
 
@@ -716,9 +753,14 @@ type runnerBindCode struct {
 // command cannot be replayed, and the user simply refreshes the page for a
 // new one.
 func (h *runnersHandlers) consumeRunnerBindCode(code string) (int64, bool) {
+	entry, ok := h.consumeRunnerBindCodeEntry(code)
+	return entry.userID, ok
+}
+
+func (h *runnersHandlers) consumeRunnerBindCodeEntry(code string) (runnerBindCode, bool) {
 	code = strings.TrimSpace(code)
 	if !strings.HasPrefix(code, runnerBindCodePrefix) {
-		return 0, false
+		return runnerBindCode{}, false
 	}
 	h.runnerBindMu.Lock()
 	defer h.runnerBindMu.Unlock()
@@ -728,20 +770,27 @@ func (h *runnersHandlers) consumeRunnerBindCode(code string) (int64, bool) {
 		if exists {
 			delete(h.runnerBindCodes, code)
 		}
-		return 0, false
+		return runnerBindCode{}, false
 	}
 	delete(h.runnerBindCodes, code)
-	return entry.userID, true
+	return entry, true
 }
 
 // newRunnerBindCode issues a one-time code that registers the machine under
-// the requesting user. Called from the 执行器 page; requires an interactive
-// login so the machine's owner is unambiguous.
+// the requesting user (or as a platform cloud pool machine when pool=true).
 // 路由: g.POST("/api/runners/bind-codes", h.issueRunnerBindCode)
 func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
 	if !ok || user.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后生成接入命令"})
+		return
+	}
+	pool, err := readPoolBindFlag(c.Request)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": "请求格式不正确"})
+		return
+	}
+	if pool && !h.platformAdminWrite(c) {
 		return
 	}
 	raw := make([]byte, 16)
@@ -751,6 +800,10 @@ func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 	}
 	code := runnerBindCodePrefix + base64.RawURLEncoding.EncodeToString(raw)
 	now := time.Now().UTC()
+	ownerID := user.ID
+	if pool {
+		ownerID = 0
+	}
 	h.runnerBindMu.Lock()
 	// Opportunistically drop expired codes so the map cannot grow unbounded.
 	for key, entry := range h.runnerBindCodes {
@@ -758,9 +811,13 @@ func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 			delete(h.runnerBindCodes, key)
 		}
 	}
-	h.runnerBindCodes[code] = runnerBindCode{userID: user.ID, expiresAt: now.Add(runnerBindCodeTTL)}
+	h.runnerBindCodes[code] = runnerBindCode{userID: ownerID, pool: pool, actorID: user.ID, expiresAt: now.Add(runnerBindCodeTTL)}
 	h.runnerBindMu.Unlock()
-	c.JSON(http.StatusOK, map[string]any{"code": code, "expiresAt": now.Add(runnerBindCodeTTL)})
+	resp := map[string]any{"code": code, "expiresAt": now.Add(runnerBindCodeTTL)}
+	if pool {
+		resp["pool"] = true
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // ---------- registration ----------
@@ -769,6 +826,11 @@ func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 // 执行器 page (binds the machine to that user), the shared server bootstrap
 // token, or a user personal token (afp_).
 func (h *runnersHandlers) resolveRunnerRegistrant(r *http.Request) (ownerUserID int64, ok bool) {
+	owner, _, ok := h.resolveRunnerRegistrantEntry(r)
+	return owner, ok
+}
+
+func (h *runnersHandlers) resolveRunnerRegistrantEntry(r *http.Request) (ownerUserID int64, bind runnerBindCode, ok bool) {
 	provided := strings.TrimSpace(r.Header.Get("X-Bootstrap-Token"))
 	if provided == "" {
 		if raw, bearerOK := bearerToken(r); bearerOK {
@@ -776,18 +838,18 @@ func (h *runnersHandlers) resolveRunnerRegistrant(r *http.Request) (ownerUserID 
 		}
 	}
 	if provided == "" {
-		return 0, false
+		return 0, runnerBindCode{}, false
 	}
-	if userID, matched := h.consumeRunnerBindCode(provided); matched {
-		return userID, true
+	if entry, matched := h.consumeRunnerBindCodeEntry(provided); matched {
+		return entry.userID, entry, true
 	}
 	if bootstrap := runnerBootstrapToken(); bootstrap != "" && constantTimeEqual(provided, bootstrap) {
-		return 0, true
+		return 0, runnerBindCode{}, true
 	}
 	if user, userOK := h.requestUser(r, true); userOK && user.ID > 0 {
-		return user.ID, true
+		return user.ID, runnerBindCode{}, true
 	}
-	return 0, false
+	return 0, runnerBindCode{}, false
 }
 
 // runnerDeregister permanently removes an uninstalled machine. Ordinary
@@ -821,7 +883,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 			provided = raw
 		}
 	}
-	owner, authorized := h.resolveRunnerRegistrant(c.Request)
+	owner, bind, authorized := h.resolveRunnerRegistrantEntry(c.Request)
 	if !authorized {
 		// No credential at all and no shared bootstrap token configured:
 		// registration is closed. A presented-but-invalid credential (for
@@ -875,12 +937,21 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		OwnerUserID:            owner,
 		LastSeenAt:             &now,
 	}
+	if bind.pool {
+		poolLabel := h.activeCloudPoolLabel()
+		if !slices.ContainsFunc(runner.Labels, func(item string) bool { return strings.TrimSpace(item) == poolLabel }) {
+			runner.Labels = append(runner.Labels, poolLabel)
+		}
+	}
 	existing, found := h.repo.Runner(strings.TrimSpace(input.RunnerID))
 	renew := found && existing.OwnerUserID == owner
 	if renew {
 		runner.ID = existing.ID
 		runner.CreatedAt = existing.CreatedAt
 		runner.Runtimes = normalizeRunnerRuntimes(input.Runtimes, existing.Runtimes)
+		if len(runner.Labels) == 0 && len(existing.Labels) > 0 {
+			runner.Labels = append([]string(nil), existing.Labels...)
+		}
 	} else {
 		runner.ID = "runner-" + randomID()
 	}
@@ -899,6 +970,11 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
+	}
+	if bind.pool {
+		if configured, _ := h.effectiveCloudPoolState(); !configured {
+			_ = h.repo.SetPlatformCloudPoolMode(c.Request.Context(), domain.CloudPoolModePrefer, bind.actorID)
+		}
 	}
 	c.JSON(http.StatusOK, map[string]any{
 		"runnerId":          runner.ID,

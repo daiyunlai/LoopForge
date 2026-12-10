@@ -711,6 +711,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/runners/:id/name", api.runners.runnerNameSet)
 	g.PUT("/api/runners/platform/run-limit", api.runners.platformRunnerRunLimitSet)
 	g.PUT("/api/runners/platform/privileged-sandbox", api.runners.platformRunnerPrivilegedSandboxSet)
+	g.PUT("/api/runners/platform/cloud-pool", api.runners.platformRunnerCloudPoolSet)
 	g.PUT("/api/runners/:id/run-limit", api.runners.runnerRunLimitSet)
 	g.PUT("/api/runners/:id/privileged-sandbox", api.runners.runnerPrivilegedSandboxSet)
 	g.PUT("/api/runners/:id/shared-projects", api.runners.runnerSharedProjectsSet)

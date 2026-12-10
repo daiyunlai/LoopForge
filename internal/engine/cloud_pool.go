@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:28:00 +08:00
+// Description: 实现云端执行机器池配置解析、动态模式覆盖与任务绑定逻辑。
+
 package engine
 
 import (
@@ -37,6 +41,49 @@ func (e *Engine) ConfigureCloudRunnerPool(pool CloudRunnerPool) {
 	e.cloudPool = pool
 }
 
+// ActiveCloudPoolLabel returns the pool label used by platform pool runners:
+// the configured AGENTFLOW_CLOUD_RUNNER_LABEL when set, else the built-in
+// default label.
+func (e *Engine) ActiveCloudPoolLabel() string {
+	e.mu.Lock()
+	label := strings.TrimSpace(e.cloudPool.Label)
+	e.mu.Unlock()
+	if label != "" {
+		return label
+	}
+	return domain.DefaultCloudPoolLabel
+}
+
+// EffectiveCloudPool resolves the active cloud runner pool by combining the
+// startup environment configuration with any administrator override stored in
+// platform_runner_settings.
+func (e *Engine) EffectiveCloudPool() CloudRunnerPool {
+	return e.effectiveCloudPool()
+}
+
+func (e *Engine) effectiveCloudPool() CloudRunnerPool {
+	e.mu.Lock()
+	base := e.cloudPool
+	e.mu.Unlock()
+	label := strings.TrimSpace(base.Label)
+	if label == "" {
+		label = domain.DefaultCloudPoolLabel
+	}
+	if e.repo != nil {
+		if mode, err := e.repo.PlatformCloudPoolMode(); err == nil {
+			switch mode {
+			case domain.CloudPoolModeOff:
+				return CloudRunnerPool{}
+			case domain.CloudPoolModePrefer:
+				return CloudRunnerPool{Label: label, Projects: []string{"*"}, Required: false}
+			case domain.CloudPoolModeRequired:
+				return CloudRunnerPool{Label: label, Projects: []string{"*"}, Required: true}
+			}
+		}
+	}
+	return base
+}
+
 // ParseCloudRunnerProjects splits a comma-separated project list.
 func ParseCloudRunnerProjects(raw string) []string {
 	var out []string
@@ -52,9 +99,7 @@ func ParseCloudRunnerProjects(raw string) []string {
 // It reports false when the pool is off for the project or has no runner
 // able to execute a run end to end; the run then executes on this host.
 func (e *Engine) cloudPoolRunner(projectID string) (domain.Runner, bool) {
-	e.mu.Lock()
-	pool := e.cloudPool
-	e.mu.Unlock()
+	pool := e.effectiveCloudPool()
 	if !pool.serves(projectID) {
 		return domain.Runner{}, false
 	}
@@ -64,9 +109,7 @@ func (e *Engine) cloudPoolRunner(projectID string) (domain.Runner, bool) {
 // ConversationCloudRunner allocates once. Later turns use the conversation's
 // stored target and never pick another runner after an outage.
 func (e *Engine) ConversationCloudRunner(projectID string) (string, error) {
-	e.mu.Lock()
-	pool := e.cloudPool
-	e.mu.Unlock()
+	pool := e.effectiveCloudPool()
 	if !pool.serves(projectID) {
 		return "", nil
 	}
@@ -140,16 +183,12 @@ func cloudPoolServes(projects []string, projectID string) bool {
 // cloudPoolRequired reports whether runs of projectID must execute in the
 // pool rather than on this host.
 func (e *Engine) cloudPoolRequired(projectID string) bool {
-	e.mu.Lock()
-	pool := e.cloudPool
-	e.mu.Unlock()
+	pool := e.effectiveCloudPool()
 	return pool.Required && pool.serves(projectID)
 }
 
 func (e *Engine) cloudPoolHasEligibleRunner(projectID string) bool {
-	e.mu.Lock()
-	pool := e.cloudPool
-	e.mu.Unlock()
+	pool := e.effectiveCloudPool()
 	return pool.serves(projectID) && len(e.eligiblePoolRunners(pool.Label)) > 0
 }
 
@@ -182,9 +221,7 @@ func (e *Engine) CloudPoolStatus() (configured bool, online int) {
 }
 
 func (e *Engine) cloudPoolLabel() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.cloudPool.Label
+	return e.effectiveCloudPool().Label
 }
 
 func isPoolRun(run domain.Run) bool {

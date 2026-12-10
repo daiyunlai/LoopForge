@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:25:00 +08:00
+// Description: 定义 GORM 数据库表行模型与 AutoMigrate 表清单。
+
 package repo
 
 import (
@@ -611,10 +615,11 @@ type userProjectRunnerPrefRow struct {
 func (userProjectRunnerPrefRow) TableName() string { return "user_project_runner_prefs" }
 
 type platformRunnerSettingsRow struct {
-	ID        int64      `gorm:"column:id;primaryKey;autoIncrement:false"`
-	RunLimit  int        `gorm:"column:run_limit;not null"`
-	UpdatedBy int64      `gorm:"column:updated_by;not null;default:0"`
-	Updated   *time.Time `gorm:"column:updated_at"`
+	ID            int64      `gorm:"column:id;primaryKey;autoIncrement:false"`
+	RunLimit      int        `gorm:"column:run_limit;not null"`
+	CloudPoolMode string     `gorm:"column:cloud_pool_mode;size:32;not null;default:''"`
+	UpdatedBy     int64      `gorm:"column:updated_by;not null;default:0"`
+	Updated       *time.Time `gorm:"column:updated_at"`
 
 	AllowPrivilegedSandbox bool `gorm:"column:allow_privileged_sandbox;default:false"`
 }

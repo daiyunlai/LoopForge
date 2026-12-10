@@ -77,6 +77,7 @@ const runnerMaintenancePending=new Set();
 const runnerWorkspaceRootPending=new Set();
 const runnerRenamePending=new Set();
 const runnerPrivilegedSandboxPending=new Map();
+let poolCloudSaving=false;
 let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
   const request=++runnerRefreshRequest;
@@ -84,6 +85,7 @@ async function refreshRunners(silent){
   const query=projectId?`?projectId=${encodeURIComponent(projectId)}`:'';
   if(state.runnerProjectId!==projectId)renderRunnersView();
   void ensureRunnerBindCode(silent);
+  if(state.poolManagerOpen&&state.platformRunner?.canEditLimit)void ensurePoolRunnerBindCode(silent);
   try{
     const [runners,def]=await Promise.all([
       api('/api/runners'+(query||'?mine=1'),{silent:true}),
@@ -98,8 +100,10 @@ async function refreshRunners(silent){
     state.projectRunnerMode=def?.projectRunnerMode||'';
     state.platformRunner=def?.platformRunner||null;
     state.cloudPool=def?.cloudPool||null;
+    state.poolRunners=Array.isArray(def?.poolRunners)?def.poolRunners:[];
     state.minRunnerVersion=def?.minRunnerVersion||'';
     state.minPrivilegedSandboxRunnerVersion=def?.minPrivilegedSandboxRunnerVersion||'';
+    if(state.poolManagerOpen&&state.platformRunner?.canEditLimit)void ensurePoolRunnerBindCode(true);
     renderRunnersView();
   }catch(e){if(!silent)toast(e.message)}
 }
@@ -111,6 +115,41 @@ async function ensureRunnerBindCode(silent){
     const out=await api('/api/runners/bind-codes',{method:'POST',silent:true,body:'{}'});
     if(out?.code){state.runnerBindCode=out;renderRunnersView()}
   }catch(e){if(!silent)toast(e.message)}
+}
+async function ensurePoolRunnerBindCode(silent){
+  if(!state.platformRunner?.canEditLimit)return;
+  const cached=state.poolRunnerBindCode;
+  if(cached&&new Date(cached.expiresAt).getTime()>Date.now()+60_000)return;
+  try{
+    const out=await api('/api/runners/bind-codes',{method:'POST',silent:true,body:JSON.stringify({pool:true})});
+    if(out?.code){state.poolRunnerBindCode=out;renderRunnersView()}
+  }catch(e){if(!silent)toast(e.message)}
+}
+async function savePlatformCloudPoolMode(mode){
+  if(poolCloudSaving)return;
+  poolCloudSaving=true;
+  renderRunnersView();
+  try{
+    const projectId=currentProject()?.id||'';
+    const query=projectId?`?projectId=${encodeURIComponent(projectId)}`:'';
+    const out=await api('/api/runners/platform/cloud-pool'+query,{method:'PUT',body:JSON.stringify({mode}),silent:true});
+    if(out?.platformRunner&&state.runnerProjectId===projectId)state.platformRunner=out.platformRunner;
+    if(out?.cloudPool&&state.runnerProjectId===projectId)state.cloudPool=out.cloudPool;
+    if(Array.isArray(out?.poolRunners)&&state.runnerProjectId===projectId)state.poolRunners=out.poolRunners;
+    const msg=mode==='off'
+      ?lfT('已关闭云端执行池，任务将由服务端本机执行','Cloud pool disabled; runs execute on the server host')
+      :mode==='required'
+        ?lfT('已设为仅使用云端池执行（禁止服务端本机兜底）','Cloud pool set to required (server host fallback disabled)')
+        :lfT('已启用云端执行池','Cloud pool enabled');
+    toast(msg,'ok');
+    await refreshRunners(true);
+  }catch(err){
+    toast(err.message,'err');
+    await refreshRunners(true);
+  }finally{
+    poolCloudSaving=false;
+    renderRunnersView();
+  }
 }
 function runnerConcurrencyLabel(runner){
   const limit=Number(runner?.runLimit)||0;
@@ -378,9 +417,114 @@ async function loadProjectRunnerOptions(select,projectId,selected,inheritedLabel
 function platformRunnerLabel(){
   return lfT('平台执行机器（云端）','Platform runner (cloud)');
 }
+function platformPoolBindOS(){
+  return (state.poolBindOS||(state.poolBindOS=defaultRunnerBindOS()))==='windows'?'windows':'unix';
+}
+function platformPoolCommandText(os,workspacePath){
+  const isWin=os==='windows';
+  const token=state.poolRunnerBindCode?.code||lfT('生成中…','Generating…');
+  const rawPath=String(workspacePath||'');
+  const trimmed=rawPath.trim()?rawPath:'';
+  const valid=!trimmed||runnerWorkspacePathValid(trimmed,os);
+  if(isWin){
+    const psOrigin=location.origin.replaceAll("'","''");
+    const wsArg=trimmed&&valid?` -Workspace '${trimmed.replaceAll("'","''")}'`:'';
+    return `& ([scriptblock]::Create((irm '${psOrigin}/runners/install.ps1'))) -Server '${psOrigin}' -Token ${token} -Pool -Service${wsArg}`;
+  }
+  const origin=location.origin.replaceAll("'","'\"'\"'");
+  const wsArg=trimmed&&valid?` --workspace '${trimmed.replaceAll("'","'\"'\"'")}'`:'';
+  return `curl -fsSL '${origin}/runners/install.sh' | bash -s -- --server '${origin}' --token ${token} --pool --service${wsArg}`;
+}
+function platformPoolUninstallText(os){
+  if(os==='windows'){
+    const psOrigin=location.origin.replaceAll("'","''");
+    return `& ([scriptblock]::Create((irm '${psOrigin}/runners/install.ps1'))) -Pool -Uninstall`;
+  }
+  const origin=location.origin.replaceAll("'","'\"'\"'");
+  return `curl -fsSL '${origin}/runners/install.sh' | bash -s -- --pool --uninstall`;
+}
+function platformPoolManagerHTML(runner){
+  if(!runner?.canEditLimit||!state.poolManagerOpen)return '';
+  const mode=runner.cloudPoolMode||(runner.cloudPool?(runner.cloudPoolRequired?'required':'prefer'):'off');
+  const enabled=mode==='prefer'||mode==='required';
+  const required=mode==='required';
+  const os=platformPoolBindOS();
+  const isWin=os==='windows';
+  const wsPath=String(state.poolWorkspaceRoot||'');
+  const wsTrimmed=wsPath.trim()?wsPath:'';
+  const wsValid=!wsTrimmed||runnerWorkspacePathValid(wsTrimmed,os);
+  const cmdText=platformPoolCommandText(os,wsPath);
+  const unCmdText=platformPoolUninstallText(os);
+  const poolRunners=Array.isArray(state.poolRunners)?state.poolRunners:[];
+  const reqTip=lfT('开启后，所有云端对话与未指定个人机器的 LOOP 只会派发给池机器；池机器全部离线时排队等待，不由服务端本机兜底。','When enabled, cloud chats and LOOPs without a personal runner only run on pool machines and wait if none are online.');
+  const rowsHTML=poolRunners.length?poolRunners.map(pr=>{
+    const prName=escapeHTML(pr.name||pr.id);
+    const osLabel=runnerOSLabels[pr.os]||pr.os||'?';
+    const checking=runnerMaintenancePending.has(pr.id);
+    const clis=(pr.runtimes||[]).filter(rt=>rt.status!=='disabled'&&runnerCLILabels[rt.provider]).map(rt=>`<span class="runner-pool-cli">${escapeHTML(runnerCLILabels[rt.provider])}</span>`).join('');
+    return `<div class="runner-pool-row">
+      <div class="runner-pool-row-main">
+        <div class="runner-card-name"><span class="runner-card-name-line"><b title="${prName}" data-i18n-data>${prName}</b><button class="runner-card-rename" type="button" data-pool-rename="${escapeHTML(pr.id)}" title="${lfT('重命名','Rename')}" aria-label="${escapeHTML(lfT(`重命名 ${pr.name||pr.id}`,`Rename ${pr.name||pr.id}`))}" aria-haspopup="dialog">${huiIcon('edit')}</button></span>${runnerStatusLabel(pr.status,pr.lastSeenAt)}</div>
+        <small>${escapeHTML(osLabel)} · ${escapeHTML(pr.arch||'?')} · Runner ${escapeHTML(pr.runnerVersion||lfT('未知','unknown'))}</small>
+        ${runnerLoadHTML(pr)}
+        ${clis?`<div class="runner-pool-clis">${clis}</div>`:''}
+      </div>
+      <div class="runner-pool-row-actions">
+        <button class="button ghost small runner-check-update" type="button" data-pool-check-update="${escapeHTML(pr.id)}" ${pr.status!=='online'?'disabled':checking?'aria-disabled="true"':''}>${huiIcon(checking?'arc-spinner':'refresh')}${checking?lfT('处理中…','Working…'):lfT('检查更新','Check for updates')}</button>
+        ${pr.status==='online'?'':`<button class="button danger-outline small" type="button" data-pool-remove="${escapeHTML(pr.id)}">${huiIcon('trash')}<span>${lfT('移除','Remove')}</span></button>`}
+      </div>
+    </div>`;
+  }).join(''):`<div class="runner-pool-empty">${lfT('暂未接入云端池机器，在目标机器执行上方命令后会自动加入云端池并开启调度。','No cloud pool machines yet. Run the command above on a host to join and enable the pool automatically.')}</div>`;
+  return `<div class="runner-pool-manager">
+    <div class="runner-pool-switches">
+      <label class="runner-pool-switch"><input type="checkbox" role="switch" data-cloud-pool-enabled ${enabled?'checked':''} ${poolCloudSaving?'disabled':''}><span>${lfT('启用云端执行池','Enable cloud pool')}</span></label>
+      <label class="runner-pool-switch"><input type="checkbox" role="switch" data-cloud-pool-required ${required?'checked':''} ${!enabled||poolCloudSaving?'disabled':''}><span>${lfT('禁止服务端本机兜底','Disable server host fallback')}</span><span class="runner-tip" tabindex="0" role="note" aria-label="${escapeHTML(reqTip)}" data-tip="${escapeHTML(reqTip)}">?</span></label>
+    </div>
+    <div class="runner-pool-bind">
+      <div class="runner-pool-bind-head">
+        <div>
+          <strong>${lfT('添加云端池机器','Add a cloud pool machine')}</strong>
+          <p>${lfT('在任意 Linux / macOS / Windows 机器执行命令即可入池，与本机个人执行机器目录隔离，互不冲突。','Run this on Linux, macOS or Windows to join the pool. Uses a separate directory from personal runners.')}</p>
+        </div>
+        <div class="runner-platforms" role="radiogroup" aria-label="${lfT('目标系统','Target OS')}">
+          <button type="button" class="runner-platform-tab${!isWin?' is-active':''}" role="radio" aria-checked="${!isWin}" data-pool-bind-os="unix">Linux / macOS</button>
+          <button type="button" class="runner-platform-tab${isWin?' is-active':''}" role="radio" aria-checked="${isWin}" data-pool-bind-os="windows">Windows PowerShell</button>
+        </div>
+      </div>
+      <div class="runner-workspace-config runner-pool-workspace">
+        <div class="runner-workspace-copy">
+          <label class="runner-workspace-label" for="poolBindWorkspaceRoot">${lfT('工作区根目录（可选）','Workspace root (optional)')}</label>
+        </div>
+        <div class="runner-workspace-control">
+          <input id="poolBindWorkspaceRoot" class="input" type="text" data-pool-workspace-root value="${escapeHTML(wsPath)}" placeholder="${isWin?'D:\\loopforge-pool-workspaces':'/mnt/loopforge-pool-workspaces'}" autocomplete="off" spellcheck="false" aria-invalid="${String(!wsValid)}">
+          <p class="runner-workspace-error" data-pool-workspace-error role="status" ${wsValid?'hidden':''}>${lfT('请输入执行机器上的绝对路径。','Enter an absolute path on the execution machine.')}</p>
+        </div>
+      </div>
+      <div class="runner-command-box">
+        <pre class="mono" data-pool-command data-shell="${isWin?'ps':'sh'}">${escapeHTML(cmdText)}</pre>
+        <button class="button dark small" type="button" data-pool-copy-cmd ${wsValid?'':'disabled'}>${lfT('复制命令','Copy command')}</button>
+      </div>
+      <div class="runner-command-foot">
+        <p class="runner-command-note"><span aria-hidden="true">✓</span>${lfT('10 分钟内有效，注册后自动归入云端池并开启池调度','Valid for 10 minutes; automatically joins and enables the cloud pool')}</p>
+        <details class="runner-uninstall">
+          <summary>${lfT('卸载池机器','Uninstall pool runner')}</summary>
+          <div class="runner-command-box compact">
+            <pre class="mono" data-pool-uninstall-cmd data-shell="${isWin?'ps':'sh'}">${escapeHTML(unCmdText)}</pre>
+            <button class="button ghost small" type="button" data-pool-copy-uninstall>${lfT('复制','Copy')}</button>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="runner-pool-list-wrap">
+      <div class="runner-pool-list-head"><span>${lfT('已接入的池机器','Pool machines')}</span><span class="runner-count">${poolRunners.length}</span></div>
+      <div class="runner-pool-list">${rowsHTML}</div>
+    </div>
+  </div>`;
+}
 function platformRunnerCardHTML(runner,isDefault,canSetDefault){
   const name=escapeHTML(platformRunnerLabel());
   const limit=runner.canEditLimit?runnerRunLimitHTML(runner,true):`<span class="runner-limit-label">${runnerConcurrencyLabel(runner)}</span>`;
+  const poolToggle=runner.canEditLimit?`<button type="button" class="button small ${state.poolManagerOpen?'hui-btn-soft':'ghost'}" data-runner-pool-toggle aria-expanded="${!!state.poolManagerOpen}">${huiIcon('server')}<span>${lfT('管理云端池','Manage cloud pool')}</span></button>`:'';
   return `<article class="runner-card runner-platform-card panel ${isDefault?'is-default':''}">
     <div class="runner-platform-main">
       <span class="runner-machine-icon" aria-hidden="true">${huiIcon('server')}</span>
@@ -394,8 +538,10 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
       <span class="runner-platform-sep" aria-hidden="true"></span>
       ${limit}
       ${runnerPrivilegedSandboxHTML(runner,runner.canEditLimit,true)}
+      ${poolToggle}
       ${canSetDefault?`<button type="button" class="button small ${isDefault?'ghost':'hui-btn-soft'}" data-runner-platform-default>${isDefault?'清除项目默认':'设为项目默认'}</button>`:''}
     </div>
+    ${platformPoolManagerHTML(runner)}
   </article>`;
 }
 function renderRunnersView(){
@@ -535,6 +681,11 @@ function renderRunnersView(){
   const focusedRename=document.activeElement?.dataset.runnerRename;
   const focusedPrivilege=document.activeElement?.dataset.runnerPrivilegedSandbox;
   const focusedPlatform=document.activeElement?.hasAttribute('data-runner-platform-default');
+  const focusedPoolToggle=document.activeElement?.hasAttribute('data-runner-pool-toggle');
+  const focusedPoolEnabled=document.activeElement?.hasAttribute('data-cloud-pool-enabled');
+  const focusedPoolRequired=document.activeElement?.hasAttribute('data-cloud-pool-required');
+  const focusedPoolRename=document.activeElement?.dataset.poolRename;
+  const focusedPoolUpdate=document.activeElement?.dataset.poolCheckUpdate;
   closeRunnerRuntimeMenu();
   const platformSection=$('#platformRunnerSection');
   const platformHost=$('#platformRunnerHost');
@@ -597,6 +748,75 @@ function renderRunnersView(){
     platformDefault.onclick=()=>setDefaultRunner('',projectId,projectMode==='platform'?'':'platform');
     if(focusedPlatform)platformDefault.focus({preventScroll:true});
   }
+  const poolToggle=platformHost?.querySelector('[data-runner-pool-toggle]');
+  if(poolToggle){
+    poolToggle.onclick=()=>{
+      state.poolManagerOpen=!state.poolManagerOpen;
+      if(state.poolManagerOpen)void ensurePoolRunnerBindCode(true);
+      renderRunnersView();
+    };
+    if(focusedPoolToggle)poolToggle.focus({preventScroll:true});
+  }
+  const poolEnabledBox=platformHost?.querySelector('[data-cloud-pool-enabled]');
+  const poolRequiredBox=platformHost?.querySelector('[data-cloud-pool-required]');
+  if(poolEnabledBox){
+    poolEnabledBox.onchange=()=>{
+      const next=poolEnabledBox.checked?(poolRequiredBox?.checked?'required':'prefer'):'off';
+      void savePlatformCloudPoolMode(next);
+    };
+    if(focusedPoolEnabled&&!poolEnabledBox.disabled)poolEnabledBox.focus({preventScroll:true});
+  }
+  if(poolRequiredBox){
+    poolRequiredBox.onchange=()=>{
+      if(!poolEnabledBox?.checked)return;
+      void savePlatformCloudPoolMode(poolRequiredBox.checked?'required':'prefer');
+    };
+    if(focusedPoolRequired&&!poolRequiredBox.disabled)poolRequiredBox.focus({preventScroll:true});
+  }
+  platformHost?.querySelectorAll('[data-pool-bind-os]').forEach(btn=>{
+    btn.onclick=()=>{
+      const os=btn.dataset.poolBindOs==='windows'?'windows':'unix';
+      if(state.poolBindOS!==os){
+        state.poolBindOS=os;
+        renderRunnersView();
+      }
+    };
+  });
+  const poolWsInput=platformHost?.querySelector('[data-pool-workspace-root]');
+  const poolCmdPre=platformHost?.querySelector('[data-pool-command]');
+  const poolCopyBtn=platformHost?.querySelector('[data-pool-copy-cmd]');
+  const poolWsErr=platformHost?.querySelector('[data-pool-workspace-error]');
+  if(poolWsInput&&poolCmdPre){
+    poolWsInput.oninput=()=>{
+      state.poolWorkspaceRoot=poolWsInput.value;
+      const os=platformPoolBindOS();
+      const val=poolWsInput.value.trim()?poolWsInput.value:'';
+      const valid=!val||runnerWorkspacePathValid(val,os);
+      poolWsInput.setAttribute('aria-invalid',String(!valid));
+      if(poolWsErr)poolWsErr.hidden=valid;
+      if(poolCopyBtn)poolCopyBtn.disabled=!valid;
+      poolCmdPre.textContent=platformPoolCommandText(os,poolWsInput.value);
+    };
+  }
+  if(poolCopyBtn&&poolCmdPre){
+    poolCopyBtn.onclick=()=>runnerCopyCommand(poolCopyBtn,(poolCmdPre.textContent||'').trim(),lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'),poolCmdPre);
+  }
+  const poolUnCopyBtn=platformHost?.querySelector('[data-pool-copy-uninstall]');
+  const poolUnPre=platformHost?.querySelector('[data-pool-uninstall-cmd]');
+  if(poolUnCopyBtn&&poolUnPre){
+    poolUnCopyBtn.onclick=()=>runnerCopyCommand(poolUnCopyBtn,(poolUnPre.textContent||'').trim(),lfT('已复制卸载命令','Uninstall command copied'),poolUnPre);
+  }
+  platformHost?.querySelectorAll('[data-pool-rename]').forEach(btn=>{
+    btn.onclick=()=>editRunnerName((state.poolRunners||[]).find(r=>r.id===btn.dataset.poolRename));
+    if(btn.dataset.poolRename===focusedPoolRename)btn.focus({preventScroll:true});
+  });
+  platformHost?.querySelectorAll('[data-pool-check-update]').forEach(btn=>{
+    btn.onclick=()=>checkRunnerUpdate(btn.dataset.poolCheckUpdate);
+    if(!btn.disabled&&btn.dataset.poolCheckUpdate===focusedPoolUpdate)btn.focus({preventScroll:true});
+  });
+  platformHost?.querySelectorAll('[data-pool-remove]').forEach(btn=>{
+    btn.onclick=()=>removeRunner(btn.dataset.poolRemove);
+  });
   // Bind click handlers via JS (CSP blocks inline onclick attributes).
   list.querySelectorAll('[data-set-default]').forEach(btn=>btn.onclick=()=>{
     setDefaultRunner(btn.dataset.setDefault||'');
@@ -658,7 +878,7 @@ function renderRunnersView(){
   });
   [platformHost,list].forEach(el=>el&&window.AgentFlowHarnessIcons?.hydrate?.(el));
   if(!runnerRefreshTimer)runnerRefreshTimer=setInterval(()=>{
-    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help]'))refreshRunners(true);
+    if(!document.hidden&&activeViewName()==='runners'&&!runnerRuntimeTrigger&&!$('#confirmModal.open')&&!document.activeElement?.matches?.('[data-runner-run-limit],[data-platform-run-limit],[data-runner-auth],[data-runner-key-help],[data-pool-workspace-root],[data-cloud-pool-enabled],[data-cloud-pool-required]'))refreshRunners(true);
   },15000);
 }
 async function editRunnerName(runner){
@@ -750,7 +970,7 @@ async function editRunnerSharing(runner){
   }catch(err){toast(err.message,'err')}
 }
 async function removeRunner(runnerId){
-  const runner=(state.runners||[]).find(r=>r.id===runnerId);
+  const runner=(state.runners||[]).find(r=>r.id===runnerId)||(state.poolRunners||[]).find(r=>r.id===runnerId);
   if(!await afConfirm({title:lfT('移除执行机器','Remove runner'),message:lfT(`确定移除 ${runner?.name||runnerId}？之后如需再用这台机器，重新复制接入命令执行即可。`,`Remove ${runner?.name||runnerId}? To use this machine again later, copy and run the connect command again.`),confirmText:lfT('移除','Remove'),isDanger:true}))return;
   try{
     await api(`/api/runners/${encodeURIComponent(runnerId)}`,{method:'DELETE'});

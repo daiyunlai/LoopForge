@@ -492,9 +492,24 @@ func TestBindCLIPowerShellScriptEmbedded(t *testing.T) {
 		t.Fatal("BindCLIPowerShellScript must strip UTF-8 BOM for HTTP scriptblock execution")
 	}
 	text := string(script)
-	for _, want := range []string{"-Server", "-Token", "-Service", "$Upgrade", "-Uninstall", "/runners/agentflow-runner", "/runners/deregister"} {
+	for _, want := range []string{"-Server", "-Token", "-Service", "-Pool", "$Upgrade", "-Uninstall", "/runners/agentflow-runner", "/runners/deregister"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("PowerShell installer missing %q", want)
+		}
+	}
+}
+
+func TestBindCLIPoolModeUsesIsolatedPathsAndService(t *testing.T) {
+	sh := string(BindCLIScript())
+	for _, want := range []string{"--pool)", ".agentflow-pool-runner", "agentflow-pool-runner.service", "com.agentflow.pool-runner", "# agentflow-pool-runner"} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("bind-cli.sh missing pool mode token %q", want)
+		}
+	}
+	ps := string(BindCLIPowerShellScript())
+	for _, want := range []string{"[switch]$Pool", ".agentflow-pool-runner", "LoopForgeAgentFlowPoolRunner"} {
+		if !strings.Contains(ps, want) {
+			t.Fatalf("bind-cli.ps1 missing pool mode token %q", want)
 		}
 	}
 }

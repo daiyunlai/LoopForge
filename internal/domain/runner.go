@@ -32,6 +32,13 @@ const (
 	RunnerSelectionModeAuto     = "auto"
 	RunnerSelectionModePlatform = "platform"
 	PlatformRunnerName          = "平台执行机器（云端）"
+
+	DefaultCloudPoolLabel = "loopforge-cloud-pool"
+
+	CloudPoolModeEnv      = ""
+	CloudPoolModeOff      = "off"
+	CloudPoolModePrefer   = "prefer"
+	CloudPoolModeRequired = "required"
 )
 
 // DefaultRunnerRunLimit is the initial LOOP run limit for each execution machine.
@@ -50,6 +57,8 @@ type PlatformRunnerStatus struct {
 	CanEditLimit    bool        `json:"canEditLimit"`
 	CloudPool       bool        `json:"cloudPool"`
 	CloudPoolOnline int         `json:"cloudPoolOnline"`
+	CloudPoolMode   string      `json:"cloudPoolMode,omitempty"`
+	CloudPoolRequired bool      `json:"cloudPoolRequired,omitempty"`
 	Load            *RunnerLoad `json:"load"`
 
 	AllowPrivilegedSandbox bool `json:"allowPrivilegedSandbox"`

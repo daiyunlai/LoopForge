@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:28:00 +08:00
+// Description: 自动分配执行机器候选列表与负载评估逻辑。
+
 package engine
 
 import (
@@ -45,9 +49,7 @@ func (c autoAssignCandidate) bind(ec domain.TelemetryContext) domain.TelemetryCo
 }
 
 func (e *Engine) platformAutoCandidates(projectID string, includeOffline bool) []autoAssignCandidate {
-	e.mu.Lock()
-	pool := e.cloudPool
-	e.mu.Unlock()
+	pool := e.effectiveCloudPool()
 	serves := pool.serves(projectID)
 	var candidates []autoAssignCandidate
 	if serves {

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Author: DaiYunLai
+# Created: 2026-12-10 22:35:00 +08:00
+# Description: Linux/macOS 执行机器（含个人与云端池隔离模式）接入、常驻、升级与卸载脚本。
 # AgentFlow 绑定本机 CLI（bind-cli）。
 #
 # 在你的本地机器或 CVM 上执行，把这台机器的 Codex / Claude Code CLI
@@ -35,7 +38,7 @@ TOKEN=""
 NAME=""
 CONCURRENCY="1"
 WORKSPACE_ROOT=""
-BIN_DIR="${HOME}/.local/bin"
+BIN_DIR=""
 LOCAL_BINARY=""
 DOWNLOAD_URL=""
 SOURCE_DIR=""
@@ -45,6 +48,7 @@ NO_START=0
 UNINSTALL=0
 UPGRADE=0
 AUTO_UPDATE=1
+POOL_MODE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -68,6 +72,7 @@ while [[ $# -gt 0 ]]; do
     --no-auto-update) AUTO_UPDATE=0; shift ;;
     --upgrade) UPGRADE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --pool) POOL_MODE=1; shift ;;
     *) echo "未知参数: $1" >&2; exit 1 ;;
   esac
 done
@@ -270,13 +275,13 @@ remove_background_reboot_hook() {
   command -v crontab >/dev/null 2>&1 || return 0
   local filtered
   if ! read_user_crontab; then
-    warn "读取 crontab 失败（${CRONTAB_ERROR}），未改动 crontab；如有 # agentflow-runner 开机项请手动删除"
+    warn "读取 crontab 失败（${CRONTAB_ERROR}），未改动 crontab；如有 ${CRONTAB_TAG} 开机项请手动删除"
     return 0
   fi
-  [[ "$CRONTAB_CURRENT" == *"# agentflow-runner"* ]] || return 0
-  filtered="$(printf '%s\n' "$CRONTAB_CURRENT" | grep -v '# agentflow-runner' || true)"
+  [[ "$CRONTAB_CURRENT" == *"${CRONTAB_TAG}"* ]] || return 0
+  filtered="$(printf '%s\n' "$CRONTAB_CURRENT" | grep -v "${CRONTAB_TAG}" || true)"
   printf '%s\n' "$filtered" | crontab - >/dev/null 2>&1 ||
-    warn "写回 crontab 失败，请手动删除 # agentflow-runner 开机项"
+    warn "写回 crontab 失败，请手动删除 ${CRONTAB_TAG} 开机项"
 }
 
 install_background_reboot_hook() {
@@ -287,10 +292,10 @@ install_background_reboot_hook() {
     warn "读取 crontab 失败（${CRONTAB_ERROR}），为免覆盖已有定时任务，未安装开机自启；runner 本次仍在后台运行"
     return 0
   fi
-  entry="@reboot ${BACKGROUND_SCRIPT} >> ${RUNNER_HOME}/runner.log 2>&1 # agentflow-runner"
+  entry="@reboot ${BACKGROUND_SCRIPT} >> ${RUNNER_HOME}/runner.log 2>&1 ${CRONTAB_TAG}"
   {
     if [[ -n "$CRONTAB_CURRENT" ]]; then
-      printf '%s\n' "$CRONTAB_CURRENT" | grep -v '# agentflow-runner' || true
+      printf '%s\n' "$CRONTAB_CURRENT" | grep -v "${CRONTAB_TAG}" || true
     fi
     printf '%s\n' "$entry"
   } | crontab - >/dev/null 2>&1 ||
@@ -401,13 +406,27 @@ macos_runner_arches() {
   printf '%s\n' "${arches:-$ARCH}"
 }
 
-RUNNER_HOME="${HOME}/.agentflow-runner"
+if [[ "$POOL_MODE" == "1" ]]; then
+  RUNNER_HOME="${HOME}/.agentflow-pool-runner"
+  OTHER_RUNNER_HOME="${HOME}/.agentflow-runner"
+  BIN_DIR="${BIN_DIR:-${RUNNER_HOME}/bin}"
+  SERVICE_UNIT="agentflow-pool-runner.service"
+  LAUNCHD_LABEL="com.agentflow.pool-runner"
+  CRONTAB_TAG="# agentflow-pool-runner"
+else
+  RUNNER_HOME="${HOME}/.agentflow-runner"
+  OTHER_RUNNER_HOME="${HOME}/.agentflow-pool-runner"
+  BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
+  SERVICE_UNIT="agentflow-runner.service"
+  LAUNCHD_LABEL="com.agentflow.runner"
+  CRONTAB_TAG="# agentflow-runner"
+fi
 ENV_FILE="${RUNNER_HOME}/env"
 STATE_FILE="${RUNNER_HOME}/state.json"
 BINARY="${BIN_DIR}/agentflow-runner"
 GATE_BINARY_PATTERN="${BIN_DIR}/agentflow-gate-mcp-{os}-{arch}"
-PLIST="${HOME}/Library/LaunchAgents/com.agentflow.runner.plist"
-UNIT="${HOME}/.config/systemd/user/agentflow-runner.service"
+PLIST="${HOME}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
+UNIT="${HOME}/.config/systemd/user/${SERVICE_UNIT}"
 BACKGROUND_SCRIPT="${RUNNER_HOME}/run-service.sh"
 BACKGROUND_PID="${RUNNER_HOME}/service.pid"
 
@@ -426,9 +445,9 @@ if [[ "$UNINSTALL" == "1" ]]; then
   else
     stop_background_runner
     ensure_systemd_user_bus quiet || true
-    systemctl --user stop agentflow-runner.service >/dev/null 2>&1 || true
+    systemctl --user stop "$SERVICE_UNIT" >/dev/null 2>&1 || true
   fi
-  pkill -f 'agentflow-runner -server' >/dev/null 2>&1 || true
+  pkill -f "agentflow-runner .*-state ${STATE_FILE}" >/dev/null 2>&1 || true
 
   # 先从 state.json 读取 server URL 和 session token，直接调 API 注销机器。
   # 这样不依赖 daemon 二进制版本：即使 daemon 是旧版（没有主动注销逻辑），
@@ -467,15 +486,15 @@ if [[ "$UNINSTALL" == "1" ]]; then
     fi
     if [[ -f "$UNIT" ]]; then
       ensure_systemd_user_bus quiet || true
-      systemctl --user disable --now agentflow-runner.service >/dev/null 2>&1 || true
+      systemctl --user disable --now "$SERVICE_UNIT" >/dev/null 2>&1 || true
       rm -f "$UNIT"
       systemctl --user daemon-reload >/dev/null 2>&1 || true
       info "已移除 systemd 服务"
     fi
   fi
-  # 回收异常退出时可能遗留的 runner 专属容器和临时镜像。名称严格
-  # 限定为 agentflow-rt-*，不会碰同机控制面或用户自己的容器。
-  if command -v docker >/dev/null 2>&1; then
+  # 回收异常退出时可能遗留的 runner 专属容器和临时镜像。若同机仍存在另一套
+  # Runner（个人版或云端池版），跳过全局清理以免打断对侧运行中的沙箱。
+  if [[ ! -d "$OTHER_RUNNER_HOME" ]] && command -v docker >/dev/null 2>&1; then
     while IFS= read -r container; do
       [[ -n "$container" ]] || continue
       docker rm -f "$container" >/dev/null 2>&1 || true
@@ -924,7 +943,7 @@ if [[ "$UPGRADE" == "1" ]]; then
     info "已原地升级并重启 launchd 服务；机器绑定和工作区保持不变"
   elif [[ "$OS" == "linux" && -f "$UNIT" ]] && linux_has_systemd; then
     require_systemd_user_bus
-    systemctl --user restart agentflow-runner.service
+    systemctl --user restart "$SERVICE_UNIT"
     info "已原地升级并重启 systemd 服务；机器绑定和工作区保持不变"
   elif [[ "$OS" == "linux" && -x "$BACKGROUND_SCRIPT" ]]; then
     restart_background_runner
@@ -937,6 +956,9 @@ fi
 # ---------- 2. 写入配置 ----------
 mkdir -p "$RUNNER_HOME" "${WORKSPACE_ROOT:-$RUNNER_HOME/workspace}"
 chmod 700 "$RUNNER_HOME"
+if [[ "$TOKEN" == bind-* ]]; then
+  rm -f "$STATE_FILE"
+fi
 cat > "$ENV_FILE" <<EOF
 AGENTFLOW_SERVER_URL=${SERVER}
 AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=${TOKEN}
@@ -988,7 +1010,7 @@ elif [[ "$INSTALL_SERVICE" == "1" ]]; then
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.agentflow.runner</string>
+  <key>Label</key><string>${LAUNCHD_LABEL}</string>
   <key>ProgramArguments</key><array>
     <string>$(xml_escape "$BINARY")</string>
 EOF
@@ -1030,13 +1052,17 @@ EOF
     } > "$UNIT"
     require_systemd_user_bus
     systemctl --user daemon-reload
-    systemctl --user enable agentflow-runner.service
-    systemctl --user restart agentflow-runner.service
-    info "systemd 服务已安装并启动（journalctl --user -u agentflow-runner -f 查看日志）"
+    systemctl --user enable "$SERVICE_UNIT"
+    systemctl --user restart "$SERVICE_UNIT"
+    info "systemd 服务已安装并启动（journalctl --user -u ${SERVICE_UNIT%.service} -f 查看日志）"
   else
     start_background_runner
   fi
-  info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall"
+  if [[ "$POOL_MODE" == "1" ]]; then
+    info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --pool --uninstall"
+  else
+    info "卸载方式：curl -fsSL $(shell_quote "${SERVER}/runners/install.sh") | bash -s -- --uninstall"
+  fi
 else
   info "前台启动 agentflow-runner（Ctrl+C 停止；常驻请加 --service）..."
   exec "${RUNNER_LAUNCH[@]}" "${RUN_ARGS[@]}"

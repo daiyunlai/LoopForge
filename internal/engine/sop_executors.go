@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:28:00 +08:00
+// Description: 解析流程执行器凭据来源、Runner 登录态与默认模型配置。
+
 package engine
 
 import (
@@ -69,9 +73,7 @@ func (e *Engine) ExecutorCredentials(userID int64, projectID string) func(kind s
 	if ec.ExecutionRunnerID != "" {
 		return access.hasCredential
 	}
-	e.mu.Lock()
-	pool := e.cloudPool
-	e.mu.Unlock()
+	pool := e.effectiveCloudPool()
 	if !pool.serves(projectID) {
 		return access.hasCredential
 	}

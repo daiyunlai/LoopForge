@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:42:00 +08:00
+// Description: 验证云端执行机器池筛选、动态模式切换及任务绑定行为。
+
 package engine
 
 import (
@@ -181,5 +185,67 @@ func TestBindPoolRunnerWaitCanBeCanceled(t *testing.T) {
 	defer cancel()
 	if _, err := e.bindPoolRunner(ctx, run, "verify"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("waiting must honor cancellation: %v", err)
+	}
+}
+
+func TestEffectiveCloudPoolDynamicModes(t *testing.T) {
+	t.Parallel()
+	s, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	e := New(s, runtime.NewManager(t.TempDir()))
+	e.ConfigureExecution("dyn-pool", "localhost", time.Minute, true)
+	if err := s.PutRunner(domain.Runner{
+		ID: "dyn-1", OwnerUserID: 0, Status: domain.RunnerStatusOnline,
+		RunnerVersion: "0.4.0", Labels: []string{domain.DefaultCloudPoolLabel},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Default env-unset: pool is disabled, local execution handles platform runs.
+	if configured, online := e.CloudPoolStatus(); configured || online != 0 {
+		t.Fatalf("default CloudPoolStatus = (%v, %d), want (false, 0)", configured, online)
+	}
+	if !e.PlatformRunnerOnline("p1") {
+		t.Fatal("local platform runner should be online when pool is off")
+	}
+
+	// Dynamic prefer: picks pool runner across all projects, keeps local fallback.
+	if err := s.SetPlatformCloudPoolMode(context.Background(), domain.CloudPoolModePrefer, 1); err != nil {
+		t.Fatal(err)
+	}
+	if configured, online := e.CloudPoolStatus(); !configured || online != 1 {
+		t.Fatalf("prefer CloudPoolStatus = (%v, %d), want (true, 1)", configured, online)
+	}
+	if picked, ok := e.cloudPoolRunner("any-project"); !ok || picked.ID != "dyn-1" {
+		t.Fatalf("prefer cloudPoolRunner = (%+v, %v)", picked, ok)
+	}
+	if cands := e.platformAutoCandidates("any-project", false); len(cands) != 2 {
+		t.Fatalf("prefer candidates = %d, want 2 (pool + local)", len(cands))
+	}
+
+	// Dynamic required: disables local fallback even if pool runner goes offline.
+	if err := s.SetPlatformCloudPoolMode(context.Background(), domain.CloudPoolModeRequired, 1); err != nil {
+		t.Fatal(err)
+	}
+	if cands := e.platformAutoCandidates("any-project", false); len(cands) != 1 || cands[0].runner.ID != "dyn-1" {
+		t.Fatalf("required candidates = %+v", cands)
+	}
+	if err := s.MarkRunnerOffline("dyn-1", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if e.PlatformRunnerOnline("any-project") {
+		t.Fatal("required mode with offline pool runner should mark platform offline")
+	}
+
+	// Dynamic off: overrides env pool back to off.
+	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "env-pool", Projects: []string{"*"}, Required: true})
+	if err := s.SetPlatformCloudPoolMode(context.Background(), domain.CloudPoolModeOff, 1); err != nil {
+		t.Fatal(err)
+	}
+	if configured, _ := e.CloudPoolStatus(); configured {
+		t.Fatal("off mode must disable env-configured pool")
 	}
 }

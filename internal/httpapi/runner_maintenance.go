@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:32:00 +08:00
+// Description: 处理个人及平台云端池执行机器的在线版本检查与更新操作。
+
 package httpapi
 
 import (
@@ -24,7 +28,16 @@ func (h *runnersHandlers) runnerMaintenance(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "执行机器不存在"})
 		return
 	}
-	if runner.OwnerUserID != user.ID {
+	if runner.OwnerUserID == 0 {
+		if c.Request.Method == http.MethodPost {
+			if !h.platformAdminWrite(c) {
+				return
+			}
+		} else if !h.isPlatformAdmin(c.Request) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "只有平台管理员可以维护云端池执行机器"})
+			return
+		}
+	} else if runner.OwnerUserID != user.ID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只能更新自己绑定的执行机器"})
 		return
 	}

@@ -16,7 +16,8 @@ param(
   [switch]$NoStart,
   [switch]$NoAutoUpdate,
   [switch]$Upgrade,
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  [switch]$Pool
 )
 
 Set-StrictMode -Version Latest
@@ -331,10 +332,21 @@ function Build-RunnerFromSource {
 
 $Arch = Get-RunnerArch
 $UserHome = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } else { $HOME }
-if ([string]::IsNullOrWhiteSpace($BinDir)) {
-  $BinDir = Join-Path $UserHome ".local\bin"
+if ($Pool) {
+  $RunnerHome = Join-Path $UserHome ".agentflow-pool-runner"
+  $OtherRunnerHome = Join-Path $UserHome ".agentflow-runner"
+  if ([string]::IsNullOrWhiteSpace($BinDir)) {
+    $BinDir = Join-Path $RunnerHome "bin"
+  }
+  $TaskName = "LoopForgeAgentFlowPoolRunner"
+} else {
+  $RunnerHome = Join-Path $UserHome ".agentflow-runner"
+  $OtherRunnerHome = Join-Path $UserHome ".agentflow-pool-runner"
+  if ([string]::IsNullOrWhiteSpace($BinDir)) {
+    $BinDir = Join-Path $UserHome ".local\bin"
+  }
+  $TaskName = "LoopForgeAgentFlowRunner"
 }
-$RunnerHome = Join-Path $UserHome ".agentflow-runner"
 $EnvFile = Join-Path $RunnerHome "env"
 $StateFile = Join-Path $RunnerHome "state.json"
 $Binary = Join-Path $BinDir "agentflow-runner.exe"
@@ -342,7 +354,6 @@ $GateBinaryPattern = Join-Path $BinDir "agentflow-gate-mcp-{os}-{arch}.exe"
 $RunnerBinaryPattern = Join-Path $BinDir "agentflow-runner-{os}-{arch}"
 $BackgroundScript = Join-Path $RunnerHome "run-service.ps1"
 $BackgroundPid = Join-Path $RunnerHome "service.pid"
-$TaskName = "LoopForgeAgentFlowRunner"
 
 if ($From -or $DownloadUrl -or $Source) {
   $NoAutoUpdate = $true
@@ -386,7 +397,7 @@ if ($Uninstall) {
   if ($removedTask) { Write-BindInfo "已移除计划任务 $TaskName" }
   if ($removedRunKey) { Write-BindInfo "已移除当前用户自启项" }
 
-  if (Get-Command docker -ErrorAction SilentlyContinue) {
+  if (-not (Test-Path -LiteralPath $OtherRunnerHome) -and (Get-Command docker -ErrorAction SilentlyContinue)) {
     try {
       $containers = & docker ps -aq --filter "name=^/agentflow-rt-" 2>$null
       foreach ($c in $containers) {
@@ -596,6 +607,9 @@ $RunnerName = if ([string]::IsNullOrWhiteSpace($Name)) { $env:COMPUTERNAME } els
 $DefaultWorkspace = if ($Workspace) { $Workspace } else { Join-Path $RunnerHome "workspace" }
 New-Item -ItemType Directory -Path $RunnerHome -Force | Out-Null
 New-Item -ItemType Directory -Path $DefaultWorkspace -Force | Out-Null
+if ($Token.StartsWith("bind-")) {
+  Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+}
 
 $envLines = @(
   "AGENTFLOW_SERVER_URL=$Server"
@@ -682,7 +696,11 @@ while (`$true) {
     Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $BackgroundScript) -WindowStyle Hidden | Out-Null
     Write-BindInfo "已在后台启动，日志: $RunnerHome\runner.log"
   }
-  Write-BindInfo "卸载方式：& ([scriptblock]::Create((irm '$Server/runners/install.ps1'))) -Uninstall"
+  if ($Pool) {
+    Write-BindInfo "卸载方式：& ([scriptblock]::Create((irm '$Server/runners/install.ps1'))) -Pool -Uninstall"
+  } else {
+    Write-BindInfo "卸载方式：& ([scriptblock]::Create((irm '$Server/runners/install.ps1'))) -Uninstall"
+  }
   exit 0
 }
 
