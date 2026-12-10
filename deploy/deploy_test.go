@@ -1,6 +1,11 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:15:00 +08:00
+// Description: 验证执行机器接入脚本嵌入及服务安装行为的单元测试。
+
 package deploy
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -475,5 +480,21 @@ exit 0
 	}
 	if !strings.Contains(log, "loginctl enable-linger tester") || !strings.Contains(log, "sudo -n systemctl start user@4242.service") || !strings.Contains(log, "systemctl --user enable agentflow-runner.service") {
 		t.Fatalf("unexpected service commands: %s", log)
+	}
+}
+
+func TestBindCLIPowerShellScriptEmbedded(t *testing.T) {
+	script := BindCLIPowerShellScript()
+	if len(script) == 0 {
+		t.Fatal("BindCLIPowerShellScript returned empty content")
+	}
+	if bytes.HasPrefix(script, []byte("\xef\xbb\xbf")) {
+		t.Fatal("BindCLIPowerShellScript must strip UTF-8 BOM for HTTP scriptblock execution")
+	}
+	text := string(script)
+	for _, want := range []string{"-Server", "-Token", "-Service", "$Upgrade", "-Uninstall", "/runners/agentflow-runner", "/runners/deregister"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("PowerShell installer missing %q", want)
+		}
 	}
 }

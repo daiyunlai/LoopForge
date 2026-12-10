@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- Author: DaiYunLai | Created: 2026-12-10 22:20:00 +08:00 | Description: LoopForge Studio Web 控制台主页面骨架与执行机器接入视图。 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -842,7 +843,7 @@
       </div>
 
       <div class="runner-onboarding panel">
-        <div class="panel-heading"><h2>接入新机器</h2><span class="runner-platforms">macOS / Linux</span></div>
+        <div class="panel-heading"><h2>接入新机器</h2><div class="runner-platforms" role="radiogroup" aria-label="目标系统"><button type="button" class="runner-platform-tab is-active" role="radio" aria-checked="true" data-runner-bind-os="unix" data-i18n-skip>macOS / Linux</button><button type="button" class="runner-platform-tab" role="radio" aria-checked="false" data-runner-bind-os="windows" data-i18n-skip>Windows (PowerShell)</button></div></div>
         <ol class="runner-steps">
           <li><span class="runner-step-no">1</span><div><b>安装 CLI</b><small>claude / codex 等</small></div></li>
           <li><span class="runner-step-no">2</span><div><b>执行接入命令</b><small>绑定码 10 分钟有效</small></div></li>
@@ -860,6 +861,7 @@
         </div>
         <div class="runner-command-box">
           <pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token <span id="bindToken">生成中…</span> --service<span id="bindWorkspaceArg" data-i18n-data></span></pre>
+          <pre id="bindPsCommand" class="mono" data-shell="ps" hidden>&amp; ([scriptblock]::Create((irm '<span id="bindPsInstallURL"></span>'))) -Server '<span id="bindPsServerURL"></span>' -Token <span id="bindPsToken">生成中…</span> -Service<span id="bindPsWorkspaceArg" data-i18n-data></span></pre>
           <button id="copyBindCommand" class="button dark small" type="button">复制命令</button>
         </div>
         <div class="runner-command-foot">
@@ -868,6 +870,7 @@
             <summary>卸载执行器</summary>
             <div class="runner-command-box compact">
               <pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>
+              <pre id="uninstallPsCommand" class="mono" data-shell="ps" hidden>&amp; ([scriptblock]::Create((irm '<span id="uninstallPsInstallURL"></span>'))) -Uninstall</pre>
               <button id="copyUninstallCommand" class="button ghost small" type="button">复制</button>
             </div>
           </details>

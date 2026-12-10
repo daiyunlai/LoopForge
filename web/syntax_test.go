@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:20:00 +08:00
+// Description: 前端静态模板、安装命令结构与打包脚本语法契约测试。
+
 package web
 
 import (
@@ -371,10 +375,49 @@ func TestRunnerCommandsDownloadInstallerOnce(t *testing.T) {
 	for _, want := range []string{
 		`<pre id="bindCliCommand" class="mono">curl -fsSL '<span id="bindInstallURL"></span>' | bash -s -- --server '<span id="bindServerURL"></span>' --token`,
 		`<pre id="uninstallCliCommand" class="mono">curl -fsSL '<span id="uninstallInstallURL"></span>' | bash -s -- --uninstall</pre>`,
+		`<pre id="bindPsCommand" class="mono" data-shell="ps" hidden>&amp; ([scriptblock]::Create((irm '<span id="bindPsInstallURL"></span>'))) -Server '<span id="bindPsServerURL"></span>' -Token`,
+		`<pre id="uninstallPsCommand" class="mono" data-shell="ps" hidden>&amp; ([scriptblock]::Create((irm '<span id="uninstallPsInstallURL"></span>'))) -Uninstall</pre>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("runner installer command is missing %q", want)
 		}
+	}
+}
+
+func TestWindowsRunnerWorkspacePathValidation(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping check")
+	}
+	script := `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const code = fs.readFileSync('app/runners.js', 'utf8');
+function extract(name) {
+  const start = code.indexOf('function ' + name + '(');
+  assert.ok(start >= 0, 'missing ' + name);
+  return code.slice(start, code.indexOf('\n}', start) + 2);
+}
+const ctx = {};
+vm.createContext(ctx);
+vm.runInContext(
+  extract('runnerUnixWorkspacePathValid') +
+  extract('runnerWindowsWorkspacePathValid') +
+  extract('runnerWorkspacePathValid'),
+  ctx
+);
+assert.equal(ctx.runnerWorkspacePathValid('/mnt/ws', 'unix'), true);
+assert.equal(ctx.runnerWorkspacePathValid('D:\\ws', 'unix'), false);
+assert.equal(ctx.runnerWorkspacePathValid('D:\\loopforge\\ws', 'windows'), true);
+assert.equal(ctx.runnerWorkspacePathValid('C:/ws', 'windows'), true);
+assert.equal(ctx.runnerWorkspacePathValid('\\\\srv\\share\\ws', 'windows'), true);
+assert.equal(ctx.runnerWorkspacePathValid('/mnt/ws', 'windows'), false);
+assert.equal(ctx.runnerWorkspacePathValid('relative\\path', 'windows'), false);
+assert.equal(ctx.runnerWorkspacePathValid('D:relative', 'windows'), false);
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("windows workspace path validation failed: %v\n%s", err, out)
 	}
 }
 

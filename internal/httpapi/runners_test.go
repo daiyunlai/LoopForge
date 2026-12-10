@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:15:00 +08:00
+// Description: 验证执行机器管理面、机器面认证豁免及安装脚本路由的单测。
+
 package httpapi
 
 import (
@@ -749,6 +753,7 @@ func TestRunnerTaskClaimFindsTaskInsertedByAnotherProcess(t *testing.T) {
 func TestIsRunnerAgentPath(t *testing.T) {
 	agentPaths := []string{
 		"/runners/install.sh",
+		"/runners/install.ps1",
 		"/runners/agentflow-runner",
 		"/runners/agentflow-gate-mcp",
 		"/runners/health",
@@ -792,13 +797,15 @@ func TestRunnerMachinePlaneNeedsNoUserIdentityButKeepsRunnerAuth(t *testing.T) {
 	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", "boot-secret")
 	t.Setenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT", "10ms")
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "agentflow-runner-linux-amd64")
-	if err := os.WriteFile(binary, []byte("runner-binary"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"agentflow-runner-linux-amd64", "agentflow-runner-windows-amd64.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("runner-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	gateBinary := filepath.Join(dir, "agentflow-gate-mcp-linux-amd64")
-	if err := os.WriteFile(gateBinary, []byte("gate-binary"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"agentflow-gate-mcp-linux-amd64", "agentflow-gate-mcp-windows-amd64.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("gate-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("AGENTFLOW_RUNNER_BINARY", filepath.Join(dir, "agentflow-runner-{os}-{arch}"))
 	t.Setenv("AGENTFLOW_GATE_MCP_BINARY", filepath.Join(dir, "agentflow-gate-mcp-{os}-{arch}"))
@@ -812,7 +819,7 @@ func TestRunnerMachinePlaneNeedsNoUserIdentityButKeepsRunnerAuth(t *testing.T) {
 	e := engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
 	h := New(s, e, tracker.NewService(), "preview", "secret")
 
-	for _, path := range []string{"/runners/install.sh", "/runners/health", "/runners/agentflow-runner?os=linux&arch=amd64", "/runners/agentflow-gate-mcp?os=linux&arch=amd64"} {
+	for _, path := range []string{"/runners/install.sh", "/runners/install.ps1", "/runners/health", "/runners/agentflow-runner?os=linux&arch=amd64", "/runners/agentflow-runner?os=windows&arch=amd64", "/runners/agentflow-gate-mcp?os=linux&arch=amd64", "/runners/agentflow-gate-mcp?os=windows&arch=amd64"} {
 		rec := requestWithHeaders(t, h, http.MethodGet, path, nil, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("public machine asset %s: status=%d body=%s", path, rec.Code, rec.Body.String())

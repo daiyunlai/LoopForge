@@ -1,3 +1,4 @@
+/* Author: DaiYunLai | Created: 2026-12-10 22:20:00 +08:00 | Description: LoopForge Studio v4 核心布局、主题样式与执行机器视图样式。 */
 /* AgentFlow Product UI v4 — operational, calm and intervention-first.
    v4 令牌映射到主设计系统（styles.css），亮/暗双主题自动跟随。 */
 :root,html[data-theme="light"]{
@@ -2282,9 +2283,13 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
   #runnersView .page-heading .heading-actions{width:auto !important;justify-content:flex-end !important}
 }
 #runnersView .runner-onboarding{margin:0;padding:20px;border:1px solid var(--rv-line);border-radius:14px;background:var(--rv-surface);box-shadow:var(--hui-panel-shadow)}
-#runnersView .runner-onboarding .panel-heading{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 14px;padding:0;border:0}
+#runnersView .runner-onboarding .panel-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0 0 14px;padding:0;border:0}
 #runnersView .runner-onboarding .panel-heading h2{margin:0;color:var(--rv-text);font-size:15px;font-weight:600}
-#runnersView .runner-platforms{color:var(--rv-muted-2);font-size:12px}
+#runnersView .runner-platforms{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--rv-line);border-radius:8px;background:var(--rv-fill)}
+#runnersView .runner-platform-tab{appearance:none;border:0;border-radius:6px;padding:4px 10px;background:transparent;color:var(--rv-muted);font-size:12px;font-weight:500;line-height:1.35;cursor:pointer;transition:background-color .16s,color .16s,box-shadow .16s}
+#runnersView .runner-platform-tab:hover{color:var(--rv-text)}
+#runnersView .runner-platform-tab.is-active{background:var(--rv-surface);color:var(--rv-text);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+#runnersView .runner-platform-tab:focus-visible{outline:2px solid var(--hui-accent);outline-offset:1px}
 #runnersView .runner-steps{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,.95fr) minmax(0,1.35fr);gap:10px;margin:0 0 12px;padding:0;list-style:none}
 #runnersView .runner-steps li{display:flex;align-items:flex-start;gap:10px;padding:11px 13px;border:1px solid var(--rv-line-soft);border-radius:10px;background:var(--rv-fill);list-style:none}
 #runnersView .runner-steps li::marker{content:""}
@@ -2321,8 +2326,10 @@ html[data-theme="dark"] #runnersView{--rv-term:#0a0a0b;--rv-codex:#3f3f46}
   #runnersView .runner-command-box pre{scrollbar-width:thin;scrollbar-color:transparent transparent}
   #runnersView .runner-command-box:hover pre{scrollbar-color:#3f3f46 transparent}
 }
+#runnersView .runner-command-box pre[hidden]{display:none}
 #runnersView .runner-command-box pre::before{content:"$ ";color:var(--rv-term-dim);user-select:none}
-#runnersView #bindToken{color:var(--rv-accent)}
+#runnersView .runner-command-box pre[data-shell="ps"]::before{content:"PS> "}
+#runnersView #bindToken,#runnersView #bindPsToken{color:var(--rv-accent)}
 #runnersView .runner-command-box .button{flex:none;justify-content:center;min-width:84px;height:30px;min-height:30px;padding:0 12px;border:1px solid #fff;border-radius:7px;background:#fff;color:#252529;font-size:12px;font-weight:500;box-shadow:none;transition:background-color .16s,border-color .16s,color .16s}
 #runnersView .runner-command-box .button:hover{background:#e4e4e7;border-color:#e4e4e7}
 #runnersView .runner-command-box .button.copied{background:#dcfce7;border-color:#dcfce7;color:#166534}

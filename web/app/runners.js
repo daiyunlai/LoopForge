@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:20:00 +08:00
+// Description: 执行机器管理视图、跨平台接入命令生成与在线维护交互逻辑。
+
 function syncRunModalKnowledgeSummary(){
   const summary=$('#runKnowledgeRefsSummary'),reset=$('#runKnowledgeRefsResetBtn');
   const override=state.runModalKnowledgeRefs;
@@ -317,8 +321,22 @@ function runnerCopyCommand(btn,text,message,sourceEl){
   }
   fallback();
 }
-function runnerWorkspacePathValid(path){
-  return path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
+function defaultRunnerBindOS(){
+  const nav=typeof navigator!=='undefined'?navigator:null;
+  const raw=String(nav?.userAgentData?.platform||nav?.platform||nav?.userAgent||'');
+  return /\bWin/i.test(raw)?'windows':'unix';
+}
+function runnerUnixWorkspacePathValid(path){
+  return typeof path==='string'&&path.startsWith('/')&&!/[\x00-\x1f\x7f-\x9f]/.test(path);
+}
+function runnerWindowsWorkspacePathValid(path){
+  if(typeof path!=='string'||!path||/[\x00-\x1f\x7f-\x9f]/.test(path))return false;
+  return /^[a-zA-Z]:[\\/]/.test(path)||/^\\\\[^\\/?*"<>|]+\\[^\\/?*"<>|]+/.test(path);
+}
+function runnerWorkspacePathValid(path,os){
+  if(os==='windows')return runnerWindowsWorkspacePathValid(path);
+  if(os==='unix'||os==='linux'||os==='darwin')return runnerUnixWorkspacePathValid(path);
+  return runnerUnixWorkspacePathValid(path)||runnerWindowsWorkspacePathValid(path);
 }
 function runnerProjectWritable(project){
   const userId=Number(state.currentUser?.id)||0;
@@ -382,39 +400,71 @@ function platformRunnerCardHTML(runner,isDefault,canSetDefault){
 }
 function renderRunnersView(){
   const list=$('#runnersList');if(!list)return;
+  const bindOS=(state.runnerBindOS||(state.runnerBindOS=defaultRunnerBindOS()))==='windows'?'windows':'unix';
+  const isWin=bindOS==='windows';
   const origin=location.origin.replaceAll("'", "'\"'\"'");
+  const psOrigin=location.origin.replaceAll("'", "''");
   const installerURL=`${origin}/runners/install.sh`;
+  const psInstallerURL=`${psOrigin}/runners/install.ps1`;
+  const tokenText=state.runnerBindCode?.code||lfT('生成中…','Generating…');
   const bindInstallURL=$('#bindInstallURL'),bindServerURL=$('#bindServerURL');
   if(bindInstallURL)bindInstallURL.textContent=installerURL;
   if(bindServerURL)bindServerURL.textContent=origin;
-  const tokenSpan=$('#bindToken');
-  if(tokenSpan)tokenSpan.textContent=state.runnerBindCode?.code||lfT('生成中…','Generating…');
+  const bindPsInstallURL=$('#bindPsInstallURL'),bindPsServerURL=$('#bindPsServerURL');
+  if(bindPsInstallURL)bindPsInstallURL.textContent=psInstallerURL;
+  if(bindPsServerURL)bindPsServerURL.textContent=psOrigin;
+  const tokenSpan=$('#bindToken'),psTokenSpan=$('#bindPsToken');
+  if(tokenSpan)tokenSpan.textContent=tokenText;
+  if(psTokenSpan)psTokenSpan.textContent=tokenText;
+  const platformsGroup=$('#runnersView .runner-platforms');
+  if(platformsGroup)platformsGroup.setAttribute('aria-label',lfT('目标系统','Target OS'));
+  document.querySelectorAll('#runnersView [data-runner-bind-os]').forEach(tab=>{
+    const os=tab.dataset.runnerBindOs==='windows'?'windows':'unix';
+    const active=os===bindOS;
+    tab.classList.toggle('is-active',active);
+    tab.setAttribute('aria-checked',String(active));
+    tab.onclick=()=>{
+      if(state.runnerBindOS!==os){
+        state.runnerBindOS=os;
+        renderRunnersView();
+      }
+    };
+  });
+  const bindCliPre=$('#bindCliCommand'),bindPsPre=$('#bindPsCommand');
+  if(bindCliPre)bindCliPre.hidden=isWin;
+  if(bindPsPre)bindPsPre.hidden=!isWin;
+  const uninstallCliPre=$('#uninstallCliCommand'),uninstallPsPre=$('#uninstallPsCommand');
+  if(uninstallCliPre)uninstallCliPre.hidden=isWin;
+  if(uninstallPsPre)uninstallPsPre.hidden=!isWin;
   const copyBtn=$('#copyBindCommand');
   const workspaceInput=$('#bindWorkspaceRoot');
-  const workspaceArg=$('#bindWorkspaceArg');
+  const workspaceArg=$('#bindWorkspaceArg'),psWorkspaceArg=$('#bindPsWorkspaceArg');
   const workspaceError=$('#bindWorkspaceError');
+  if(workspaceInput)workspaceInput.placeholder=isWin?'D:\\loopforge-workspaces':'/mnt/loopforge-workspaces';
   if(workspaceInput&&workspaceArg&&workspaceError){
     const syncWorkspaceArg=()=>{
       const path=workspaceInput.value.trim()?workspaceInput.value:'';
-      const valid=!path||runnerWorkspacePathValid(path);
+      const valid=!path||runnerWorkspacePathValid(path,bindOS);
       workspaceInput.setAttribute('aria-invalid',String(!valid));
       workspaceError.hidden=valid;
-      workspaceArg.textContent=path&&valid?" --workspace '"+path.replaceAll("'","'\"'\"'")+"'":'';
+      workspaceArg.textContent=!isWin&&path&&valid?" --workspace '"+path.replaceAll("'","'\"'\"'")+"'":'';
+      if(psWorkspaceArg)psWorkspaceArg.textContent=isWin&&path&&valid?" -Workspace '"+path.replaceAll("'","''")+"'":'';
       if(copyBtn)copyBtn.disabled=!valid;
     };
     workspaceInput.oninput=syncWorkspaceArg;
     syncWorkspaceArg();
   }
   if(copyBtn)copyBtn.onclick=()=>{
-    const pre=$('#bindCliCommand');
+    const pre=state.runnerBindOS==='windows'?$('#bindPsCommand'):$('#bindCliCommand');
     const text=(pre?.textContent||'').trim();
     runnerCopyCommand(copyBtn,text,lfT('已复制，10 分钟内有效','Copied; valid for 10 minutes'),pre);
   };
-  const uninstallInstallURL=$('#uninstallInstallURL');
+  const uninstallInstallURL=$('#uninstallInstallURL'),uninstallPsInstallURL=$('#uninstallPsInstallURL');
   if(uninstallInstallURL)uninstallInstallURL.textContent=installerURL;
+  if(uninstallPsInstallURL)uninstallPsInstallURL.textContent=psInstallerURL;
   const copyUnBtn=$('#copyUninstallCommand');
   if(copyUnBtn)copyUnBtn.onclick=()=>{
-    const pre=$('#uninstallCliCommand');
+    const pre=state.runnerBindOS==='windows'?$('#uninstallPsCommand'):$('#uninstallCliCommand');
     const text=(pre?.textContent||'').trim();
     runnerCopyCommand(copyUnBtn,text,lfT('已复制卸载命令','Uninstall command copied'),pre);
   };
@@ -638,6 +688,7 @@ async function editRunnerName(runner){
 async function editRunnerWorkspaceRoot(runnerId){
   if(runnerWorkspaceRootPending.has(runnerId))return;
   runnerWorkspaceRootPending.add(runnerId);
+  const runner=(state.runners||[]).find(r=>r.id===runnerId);
   const endpoint=`/api/runners/${encodeURIComponent(runnerId)}/workspace-root`;
   try{
     const {path:current}=await api(endpoint,{silent:true});
@@ -650,7 +701,7 @@ async function editRunnerWorkspaceRoot(runnerId){
         message,defaultValue:value,confirmText:lfT('保存','Save')
       });
       if(value===null||value===current)return;
-      if(!runnerWorkspacePathValid(value)){
+      if(!runnerWorkspacePathValid(value,runner?.os)){
         message=lfT('请输入执行机器上的绝对路径。','Enter an absolute path on the execution machine.');
         continue;
       }
