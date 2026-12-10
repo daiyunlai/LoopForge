@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:05:00 +08:00
+// Description: 验证按执行机器操作系统解析原生沙箱驱动的单测。
+
 package httpapi
 
 import (
@@ -9,7 +13,7 @@ import (
 func TestResolveRunnerTaskSandboxByRunnerOS(t *testing.T) {
 	stored := &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{ID: "box", Driver: "native"}}
 	task := domain.RunnerTask{ID: "t", Sandbox: stored}
-	for goos, want := range map[string]string{"linux": "bwrap", "darwin": "seatbelt", "": "native", "windows": "native"} {
+	for goos, want := range map[string]string{"linux": "bwrap", "darwin": "seatbelt", "": "native", "windows": "winjob"} {
 		got := resolveRunnerTaskSandbox(task, goos)
 		if got.Sandbox.Profile.Driver != want {
 			t.Fatalf("%q runner got driver %q, want %q", goos, got.Sandbox.Profile.Driver, want)

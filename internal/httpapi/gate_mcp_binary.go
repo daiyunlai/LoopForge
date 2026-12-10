@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:05:00 +08:00
+// Description: 提供多平台 agentflow-gate-mcp 二进制构建与 HTTP 分发接口。
+
 package httpapi
 
 import (
@@ -26,11 +30,17 @@ func serveGateMCPBinary(c *gin.Context) {
 	if pattern := strings.TrimSpace(os.Getenv("AGENTFLOW_GATE_MCP_BINARY")); pattern != "" {
 		path := strings.ReplaceAll(strings.ReplaceAll(pattern, "{os}", targetOS), "{arch}", targetArch)
 		info, err := os.Stat(path)
+		if (err != nil || info.IsDir() || info.Size() == 0) && targetOS == "windows" && !strings.HasSuffix(strings.ToLower(path), ".exe") {
+			if exeInfo, exeErr := os.Stat(path + ".exe"); exeErr == nil {
+				path += ".exe"
+				info, err = exeInfo, nil
+			}
+		}
 		if err != nil || info.IsDir() || info.Size() == 0 {
 			c.JSON(http.StatusNotFound, map[string]string{"error": fmt.Sprintf("gate MCP binary %s/%s is not deployed", targetOS, targetArch)})
 			return
 		}
-		serveGateMCPFile(c, path)
+		serveGateMCPFile(c, path, targetOS)
 		return
 	}
 
@@ -48,7 +58,11 @@ func serveGateMCPBinary(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("计算 Gate MCP 源码摘要失败：%v", err)})
 		return
 	}
-	cache := filepath.Join(os.TempDir(), fmt.Sprintf("agentflow-gate-mcp-download-%s-%s-%s", targetOS, targetArch, sourceHash[:16]))
+	ext := ""
+	if targetOS == "windows" {
+		ext = ".exe"
+	}
+	cache := filepath.Join(os.TempDir(), fmt.Sprintf("agentflow-gate-mcp-download-%s-%s-%s%s", targetOS, targetArch, sourceHash[:16], ext))
 	if info, err := os.Stat(cache); err != nil || info.IsDir() || info.Size() == 0 {
 		tmp, err := os.CreateTemp(os.TempDir(), ".agentflow-gate-mcp-build-*")
 		if err != nil {
@@ -71,9 +85,13 @@ func serveGateMCPBinary(c *gin.Context) {
 		}
 		log.Printf("built gate MCP binary %s/%s at %s", targetOS, targetArch, cache)
 	}
-	serveGateMCPFile(c, cache)
+	serveGateMCPFile(c, cache, targetOS)
 }
 
-func serveGateMCPFile(c *gin.Context, path string) {
-	serveBinaryArtifact(c, path, "agentflow-gate-mcp")
+func serveGateMCPFile(c *gin.Context, path, targetOS string) {
+	name := "agentflow-gate-mcp"
+	if targetOS == "windows" {
+		name += ".exe"
+	}
+	serveBinaryArtifact(c, path, name)
 }

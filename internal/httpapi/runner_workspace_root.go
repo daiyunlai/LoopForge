@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:05:00 +08:00
+// Description: 提供执行机器工作区根目录查询与在线修改接口及跨平台路径校验。
+
 package httpapi
 
 import (
@@ -5,9 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"agentflow/internal/domain"
 
@@ -66,9 +70,41 @@ func (h *runnersHandlers) runnerWorkspaceRoot(c *gin.Context) {
 		return
 	}
 	var settings domain.RunnerWorkspaceRootSettings
-	if response.Status != http.StatusOK || json.Unmarshal(response.Payload, &settings) != nil || !filepath.IsAbs(settings.Path) {
+	if response.Status != http.StatusOK || json.Unmarshal(response.Payload, &settings) != nil || !isRunnerAbsolutePath(runner.OS, settings.Path) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "执行机器返回了无效的工作区根目录"})
 		return
 	}
 	c.JSON(http.StatusOK, settings)
+}
+
+func isWindowsAbsolutePath(path string) bool {
+	if len(path) >= 3 && ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
+		return true
+	}
+	if strings.HasPrefix(path, `\\`) {
+		host, share, ok := strings.Cut(path[2:], `\`)
+		return ok && host != "" && share != "" && !strings.HasPrefix(share, `\`)
+	}
+	return false
+}
+
+func isHostAbsolutePath(path string) bool {
+	if path == "" || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return false
+	}
+	return strings.HasPrefix(path, "/") || isWindowsAbsolutePath(path)
+}
+
+func isRunnerAbsolutePath(runnerOS, path string) bool {
+	if path == "" || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(runnerOS)) {
+	case "windows":
+		return isWindowsAbsolutePath(path)
+	case "linux", "darwin":
+		return strings.HasPrefix(path, "/")
+	default:
+		return isHostAbsolutePath(path)
+	}
 }

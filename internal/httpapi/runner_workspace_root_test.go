@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:05:00 +08:00
+// Description: 校验执行机器工作区根目录设置的权限控制与跨平台路径合法性。
+
 package httpapi
 
 import (
@@ -75,5 +79,50 @@ func TestRunnerWorkspaceRootSettingsOnlyForOwner(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &settings); err != nil || settings.Path != tc.path {
 			t.Fatalf("%s %s: path %q, want %q: %s", tc.method, tc.runner, settings.Path, tc.path, rec.Body)
 		}
+	}
+}
+
+func TestRunnerWorkspaceRootAcceptsWindowsPaths(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const winID = "win-runner-root"
+	if err := f.s.PutRunner(domain.Runner{
+		ID:            winID,
+		OS:            "windows",
+		OwnerUserID:   f.user.ID,
+		RunnerVersion: domain.RunnerVersionWorkspaceRootSettings,
+		Status:        domain.RunnerStatusOnline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hub := newRunnerControlHub()
+	conn := &runnerControlConn{runnerID: winID, ownerUserID: f.user.ID, send: make(chan runnerControlMessage, 1), done: make(chan struct{})}
+	hub.conns[winID] = conn
+	h := &runnersHandlers{deps: &deps{repo: f.s}, runnerControls: hub}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		current := `C:\Users\dev\.agentflow-runner\workspace`
+		for message := range conn.send {
+			if settings := message.WorkspaceRequest.WorkspaceRootSettings; settings != nil {
+				current = settings.Path
+			}
+			payload, _ := json.Marshal(domain.RunnerWorkspaceRootSettings{Path: current})
+			hub.resolveWorkspace(conn, message.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: payload})
+		}
+	}()
+	t.Cleanup(func() { close(conn.send); <-done })
+	router := gin.New()
+	router.GET("/api/runners/:id/workspace-root", h.runnerWorkspaceRoot)
+	router.PUT("/api/runners/:id/workspace-root", h.runnerWorkspaceRoot)
+
+	getRec := httptest.NewRecorder()
+	router.ServeHTTP(getRec, authedRequest(t, httptest.NewRequest(http.MethodGet, "/api/runners/"+winID+"/workspace-root", nil), f.user))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET windows workspace root: status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, authedRequest(t, httptest.NewRequest(http.MethodPut, "/api/runners/"+winID+"/workspace-root", strings.NewReader(`{"path":"D:\\LoopForge\\workspaces"}`)), f.user))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT windows workspace root: status=%d body=%s", putRec.Code, putRec.Body.String())
 	}
 }

@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:05:00 +08:00
+// Description: 校验二进制下载接口的多平台参数解析与非法平台拒绝逻辑。
+
 package httpapi
 
 import (
@@ -22,8 +26,9 @@ func TestBinaryDownloadPlatform(t *testing.T) {
 	}{
 		{name: "defaults", query: "", wantOS: "darwin", wantArch: "amd64", wantOK: true},
 		{name: "normalized", query: "?os=%20Linux%20&arch=ARM64", wantOS: "linux", wantArch: "arm64", wantOK: true},
+		{name: "windows", query: "?os=Windows&arch=amd64", wantOS: "windows", wantArch: "amd64", wantOK: true},
 		{name: "invalid chars fall back to defaults", query: "?os=lin-ux&arch=amd_64", wantOS: "darwin", wantArch: "amd64", wantOK: true},
-		{name: "unsupported os", query: "?os=windows&arch=amd64", wantErr: `unsupported os "windows" (darwin, linux)`},
+		{name: "unsupported os", query: "?os=freebsd&arch=amd64", wantErr: `unsupported os "freebsd" (darwin, linux, windows)`},
 		{name: "unsupported arch", query: "?os=linux&arch=386", wantErr: `unsupported arch "386" (amd64, arm64)`},
 	}
 	for _, tc := range cases {
@@ -56,7 +61,7 @@ func TestBinaryDownloadPlatform(t *testing.T) {
 // before touching any prebuilt artifact or source build.
 func TestBinaryDownloadHandlersRejectUnsupportedPlatform(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"agentflow-runner-windows-amd64", "agentflow-gate-mcp-linux-386"} {
+	for _, name := range []string{"agentflow-runner-windows-amd64.exe", "agentflow-runner-freebsd-amd64", "agentflow-gate-mcp-linux-386"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -66,8 +71,15 @@ func TestBinaryDownloadHandlersRejectUnsupportedPlatform(t *testing.T) {
 	g := gin.New()
 	g.GET("/runner", serveRunnerBinary)
 	g.GET("/gate", serveGateMCPBinary)
+
+	recWin := httptest.NewRecorder()
+	g.ServeHTTP(recWin, httptest.NewRequest(http.MethodGet, "/runner?os=windows&arch=amd64", nil))
+	if recWin.Code != http.StatusOK || recWin.Body.String() != "bin" {
+		t.Fatalf("/runner?os=windows&arch=amd64: status=%d body=%q", recWin.Code, recWin.Body.String())
+	}
+
 	for _, tc := range []struct{ path, wantErr string }{
-		{"/runner?os=windows&arch=amd64", `unsupported os "windows" (darwin, linux)`},
+		{"/runner?os=freebsd&arch=amd64", `unsupported os "freebsd" (darwin, linux, windows)`},
 		{"/gate?os=linux&arch=386", `unsupported arch "386" (amd64, arm64)`},
 	} {
 		rec := httptest.NewRecorder()

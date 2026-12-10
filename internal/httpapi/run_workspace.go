@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:05:00 +08:00
+// Description: 提供运行工作区文件浏览、主机路径返回及中继代理接口。
+
 package httpapi
 
 import (
@@ -553,7 +557,7 @@ func (h *runsHandlers) proxyRunnerWorkspace(c *gin.Context, run, owner domain.Ru
 			payload["repositoryDetails"] = workspaceRepositoryDetails(run)
 			delete(payload, "location")
 			if location != nil {
-				if payload["available"] == true && location.showHostPath && filepath.IsAbs(response.HostPath) {
+				if payload["available"] == true && location.showHostPath && isHostAbsolutePath(response.HostPath) {
 					location.HostPath = response.HostPath
 				}
 				payload["location"] = location
