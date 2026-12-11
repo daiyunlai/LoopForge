@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 09:30:00 +08:00
+// Description: AI 对话主 Hook：会话、执行器与模型目录解析、消息发送与生成状态管理。
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -834,11 +838,15 @@ export function useChat() {
       ? `agy-account:${user.id}:${personalMachine.id}` : "";
     const codeBuddy = executor === "codebuddy";
     const runnerCatalog = useLogin && executor !== "agy";
-    const catalogKey = agyAccountKey || (runnerCatalog ? `builtin:${executor}` : executor);
-    const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
       : engineModels(models, executor);
+    // An unsaved account catalog asks the machine's login first; the CLI built-in list is only the fallback.
+    const runnerAccountKey = runnerCatalog && !listed.length
+      ? `runner-account:${user.id}:${personalMachine.id}:${executor}` : "";
+    const catalogKey = agyAccountKey || runnerAccountKey || (runnerCatalog ? `builtin:${executor}` : executor);
+    const probeRunnerId = agyAccountKey || runnerAccountKey ? personalMachineId : "";
+    const providerCatalog = catalogs[catalogKey];
     const usesProviderCatalog = !!executor && !codeBuddy && (!!agyAccountKey || !listed.length);
     const catalogToLoad = usesProviderCatalog && !providerCatalog ? catalogKey : "";
     const executorModels = usesProviderCatalog
@@ -885,13 +893,13 @@ export function useChat() {
       : undefined);
     const activeEffort = modelEffort(activeModelEntry, preferredEffort || legacyEffort);
     return {
-      personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
+      personalMachineId, agyAccountKey, probeRunnerId, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
       sponsored, activeModelEntry, activeModel, activeEffort, unavailableAgyVariant,
     };
   }
   const composerModel = resolveComposerModel({ executor, model, effort }, session, !activeId);
   const {
-    personalMachineId, agyAccountKey, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
+    personalMachineId, agyAccountKey, probeRunnerId, catalogToLoad, codeBuddy, executorModels, canEnterCustomModel,
     sponsored, activeModelEntry, activeModel, activeEffort,
   } = composerModel;
   let modelCredentialSource = "";
@@ -903,17 +911,25 @@ export function useChat() {
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
     const existing = catalogRequests.current.get(key);
     if (existing) return existing;
-    const request = runnerId
-      ? write(`/api/runners/${encodeURIComponent(runnerId)}/models/probe`, { provider: executor, useSaved: true })
-      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}`);
+    const builtin = () => api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") || key.startsWith("runner-account:") ? "&builtin=1" : ""}`);
+    const probe = () => write(`/api/runners/${encodeURIComponent(runnerId)}/models/probe`, { provider: executor, useSaved: true })
+      .then((catalog) => {
+        if (catalog?.error) throw new Error(catalog.error);
+        return { models: runnerModelEntries(catalog?.models, executor) };
+      });
+    let request = runnerId ? probe() : builtin();
+    if (runnerId && key.startsWith("runner-account:")) {
+      request = request
+        .then((catalog) => (catalog.models.length ? catalog : Promise.reject(new Error("empty account catalog"))))
+        .catch(() => builtin());
+    }
     const loading = request
       .then((catalog) => {
         if (catalogRequests.current.get(key) !== loading)
           throw new ComposerModelError("模型目录已更新，请重新发送。");
         if (catalog.error) throw new Error(catalog.error);
-        const result = runnerId ? { models: runnerModelEntries(catalog.models, executor) } : catalog;
-        setProviderCatalogs((old) => ({ ...old, [key]: result }));
-        return result;
+        setProviderCatalogs((old) => ({ ...old, [key]: catalog }));
+        return catalog;
       })
       .catch((error) => {
         if (catalogRequests.current.get(key) === loading) catalogRequests.current.delete(key);
@@ -925,12 +941,12 @@ export function useChat() {
   useEffect(() => {
     if (!catalogToLoad) return;
     let current = true;
-    void loadProviderCatalog(catalogToLoad, executor, agyAccountKey ? personalMachineId : "")
+    void loadProviderCatalog(catalogToLoad, executor, probeRunnerId)
       .catch((e) => { if (current) setError(e.message); });
     return () => {
       current = false;
     };
-  }, [agyAccountKey, catalogToLoad, executor, personalMachineId, providerCatalogs, loadProviderCatalog]);
+  }, [probeRunnerId, catalogToLoad, executor, providerCatalogs, loadProviderCatalog]);
 
   function composerModelError(resolved) {
     if (resolved.unavailableAgyVariant) return "当前模型已不在该执行机器的账号目录，请重新选择模型。";
@@ -948,7 +964,7 @@ export function useChat() {
     }
     const key = resolved.catalogToLoad;
     if (key) {
-      const runnerId = resolved.agyAccountKey ? resolved.personalMachineId : "";
+      const runnerId = resolved.probeRunnerId;
       const catalog = await loadProviderCatalog(key, selection.executor, runnerId);
       resolved = resolveComposerModel(selection, conversation, false, { ...providerCatalogs, [key]: catalog }, machines);
     }

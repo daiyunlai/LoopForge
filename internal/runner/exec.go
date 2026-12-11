@@ -356,6 +356,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	command = flowruntime.PrepareHostOpenCodeCommand(ctx, dir, command)
 	argv := command.Argv
 	cmd := exec.Command(argv[0], argv[1:]...)
+	procwatch.HideWindow(cmd)
 	cmd.Dir = dir
 	cmd.Stdin = command.Stdin
 	// Agent CLI credentials live in the user environment on this machine;

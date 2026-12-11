@@ -237,6 +237,29 @@ function Stop-RunnerProcesses {
   }
 }
 
+function Get-HeadlessPowerShellSpec {
+  param([string]$ScriptPath)
+  $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
+  if (-not (Test-Path -LiteralPath $conhostExe -PathType Leaf)) {
+    $conhostExe = "conhost.exe"
+  }
+  $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+  if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
+    $psExe = "powershell.exe"
+  }
+  return @{
+    Conhost = $conhostExe
+    PowerShell = $psExe
+    TaskArgument = "--headless `"$psExe`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`""
+    ProcessArgumentList = @("--headless", $psExe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $ScriptPath)
+    RunKeyCommand = "`"$conhostExe`" --headless `"$psExe`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`""
+  }
+}
+
+function New-RunnerScheduledTaskSettings {
+  return New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+}
+
 function Remove-RunnerScheduledTask {
   if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) {
     return $false
@@ -579,12 +602,37 @@ try {
 }
 
 if ($Upgrade) {
+  $upgradeLog = Join-Path $RunnerHome "runner.log"
+  if (Test-Path -LiteralPath $BackgroundScript -PathType Leaf) {
+    try {
+      $rawWrapper = Get-Content -LiteralPath $BackgroundScript -Raw -Encoding UTF8
+      if ($rawWrapper -match "& '([^']+)' @runArgs >> '([^']+)' 2>&1") {
+        $oldLine = $Matches[0]
+        $newLine = "& '$($Matches[1])' @runArgs 2>&1 | ForEach-Object { `"`$_`" } | Out-File -LiteralPath '$($Matches[2])' -Append -Encoding utf8"
+        Write-Utf8BomFile -PathValue $BackgroundScript -Content $rawWrapper.Replace($oldLine, $newLine)
+      }
+    } catch {}
+  }
   $restarted = $false
   if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     if ($task) {
       Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
       Stop-RunnerProcesses
+      if (Test-Path -LiteralPath $upgradeLog -PathType Leaf) {
+        try {
+          $hdr = [System.IO.File]::ReadAllBytes($upgradeLog)
+          if ($hdr.Length -ge 2 -and $hdr[0] -eq 0xFF -and $hdr[1] -eq 0xFE) {
+            Write-Utf8BomFile -PathValue $upgradeLog -Content ([System.Text.Encoding]::Unicode.GetString($hdr, 2, $hdr.Length - 2))
+          }
+        } catch {}
+      }
+      if (Test-Path -LiteralPath $BackgroundScript -PathType Leaf) {
+        $headless = Get-HeadlessPowerShellSpec -ScriptPath $BackgroundScript
+        $upgradeAction = New-ScheduledTaskAction -Execute $headless.Conhost -Argument $headless.TaskArgument
+        $upgradeSettings = New-RunnerScheduledTaskSettings
+        Set-ScheduledTask -TaskName $TaskName -Action $upgradeAction -Settings $upgradeSettings -ErrorAction SilentlyContinue | Out-Null
+      }
       Start-ScheduledTask -TaskName $TaskName
       Write-BindInfo "已原地升级并重启计划任务 $TaskName；机器绑定和工作区保持不变"
       $restarted = $true
@@ -592,7 +640,8 @@ if ($Upgrade) {
   }
   if (-not $restarted -and (Test-Path -LiteralPath $BackgroundScript -PathType Leaf)) {
     Stop-RunnerProcesses
-    Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $BackgroundScript) -WindowStyle Hidden | Out-Null
+    $headless = Get-HeadlessPowerShellSpec -ScriptPath $BackgroundScript
+    Start-Process -FilePath $headless.Conhost -ArgumentList $headless.ProcessArgumentList -WindowStyle Hidden | Out-Null
     Write-BindInfo "已原地升级并重启后台进程；机器绑定和工作区保持不变"
     $restarted = $true
   }
@@ -664,20 +713,21 @@ if ('$helperEscaped') { `$env:AGENTFLOW_RUNNER_BINARY = '$helperEscaped' }
 `$runArgs = @($escapedArgs)
 while (`$true) {
   try {
-    & '$binEscaped' @runArgs >> '$logEscaped' 2>&1
+    & '$binEscaped' @runArgs 2>&1 | ForEach-Object { "`$_" } | Out-File -LiteralPath '$logEscaped' -Append -Encoding utf8
   } catch {}
   Start-Sleep -Seconds 5
 }
 "@
   Write-Utf8BomFile -PathValue $BackgroundScript -Content $scriptBody
+  $headless = Get-HeadlessPowerShellSpec -ScriptPath $BackgroundScript
 
   $registeredTask = $false
   if (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue) {
     try {
       $userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-      $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$BackgroundScript`""
+      $action = New-ScheduledTaskAction -Execute $headless.Conhost -Argument $headless.TaskArgument
       $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
-      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+      $settings = New-RunnerScheduledTaskSettings
       $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
       Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
       Start-ScheduledTask -TaskName $TaskName
@@ -691,9 +741,9 @@ while (`$true) {
     $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
     try {
       if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
-      Set-ItemProperty -Path $runKey -Name $TaskName -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$BackgroundScript`""
+      Set-ItemProperty -Path $runKey -Name $TaskName -Value $headless.RunKeyCommand
     } catch {}
-    Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $BackgroundScript) -WindowStyle Hidden | Out-Null
+    Start-Process -FilePath $headless.Conhost -ArgumentList $headless.ProcessArgumentList -WindowStyle Hidden | Out-Null
     Write-BindInfo "已在后台启动，日志: $RunnerHome\runner.log"
   }
   if ($Pool) {

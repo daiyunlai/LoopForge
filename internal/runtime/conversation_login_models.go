@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:50:00 +08:00
+// Description: 在隔离环境内探测执行机器本机 CLI 账号的可用模型列表（支持 Windows 系统变量与包装脚本展开）。
+
 package runtime
 
 import (
@@ -10,10 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 )
 
 // DiscoverRunnerLoginModels uses the same login source as a conversation,
@@ -57,10 +63,12 @@ func DiscoverRunnerLoginModels(ctx context.Context, provider, binary string) ([]
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	environment := appendEnvironment(terminalBaseEnvironment(home), env, loginEnv)
+	baseEnvironment := syncWindowsHomeEnv(appendEnvironment(terminalBaseEnvironment(home), env, loginEnv))
 	if provider == AgentCLIAntigravity {
-		cmd := exec.CommandContext(ctx, binary, "models")
-		cmd.Dir, cmd.Env, cmd.WaitDelay = root, environment, time.Second
+		agyArgv, agyEnv := unwrapWindowsCmdShim([]string{binary, "models"})
+		cmd := exec.CommandContext(ctx, agyArgv[0], agyArgv[1:]...)
+		procwatch.HideWindow(cmd)
+		cmd.Dir, cmd.Env, cmd.WaitDelay = root, syncWindowsHomeEnv(appendEnvironment(baseEnvironment, agyEnv)), time.Second
 		output, err := cmd.Output()
 		if err != nil || len(output) > 2<<20 {
 			return nil, fmt.Errorf("Antigravity 无法返回账号模型，请检查执行机器上的 CLI 版本和登录状态")
@@ -72,8 +80,10 @@ func DiscoverRunnerLoginModels(ctx context.Context, provider, binary string) ([]
 		return models, nil
 	}
 	if login.binding == BindClaudeCode {
-		status := exec.CommandContext(ctx, binary, "auth", "status")
-		status.Dir, status.Env, status.WaitDelay = root, environment, time.Second
+		statusArgv, statusEnv := unwrapWindowsCmdShim([]string{binary, "auth", "status"})
+		status := exec.CommandContext(ctx, statusArgv[0], statusArgv[1:]...)
+		procwatch.HideWindow(status)
+		status.Dir, status.Env, status.WaitDelay = root, syncWindowsHomeEnv(appendEnvironment(baseEnvironment, statusEnv)), time.Second
 		output, err := status.Output()
 		var auth struct {
 			LoggedIn bool `json:"loggedIn"`
@@ -82,8 +92,11 @@ func DiscoverRunnerLoginModels(ctx context.Context, provider, binary string) ([]
 			return nil, fmt.Errorf("执行机器上的 Claude Code 登录态不可用，请检查 CLI 版本和账号登录")
 		}
 	}
-	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Dir, cmd.Env = root, environment
+	cmdArgv, shimEnv := unwrapWindowsCmdShim(append([]string{binary}, args...))
+	cmd := exec.CommandContext(ctx, cmdArgv[0], cmdArgv[1:]...)
+	procwatch.HideWindow(cmd)
+	cmd.Dir, cmd.Env = root, syncWindowsHomeEnv(appendEnvironment(baseEnvironment, shimEnv))
+	_ = goruntime.GOOS
 	cmd.WaitDelay = time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {

@@ -1,13 +1,20 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:50:00 +08:00
+// Description: 安装原生会话的工具审批钩子脚本与各 CLI 宿主适配配置。
+
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
+	"strings"
 )
 
 // Command-hook APIs require a numeric watchdog. Several CLIs allow the tool
@@ -33,6 +40,13 @@ func InstallConversationApproval(root, provider string, command CommandSpec) (Co
 		return command, err
 	}
 	launch := "python3 " + shellSingleQuote(hook)
+	if goruntime.GOOS == "windows" {
+		pyExe, pyErr := resolveHostPython3(context.Background())
+		if pyErr != nil {
+			pyExe = ""
+		}
+		launch = windowsPythonScriptLaunch(pyExe, hook)
+	}
 	hooks := map[string]any{"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{map[string]any{"type": "command", "command": launch, "timeout": conversationApprovalHookWatchdog, "onFailure": "block"}}}}}
 	home := AgentCLIHome{Base: root, Rel: "home"}
 	switch provider {
@@ -137,8 +151,12 @@ func installConversationDSHPlugin(root string, command CommandSpec, source strin
 	if err := dir.WriteFile(module, []byte(source), 0600); err != nil {
 		return command, err
 	}
+	modulePath := filepath.Join(root, module)
+	if goruntime.GOOS == "windows" {
+		modulePath = "file:///" + strings.TrimPrefix(filepath.ToSlash(modulePath), "/")
+	}
 	patch, _ := json.Marshal([]any{map[string]any{"insert": []any{map[string]any{
-		"id": "loopforge-conversation-hooks", "name": filepath.Join(root, module),
+		"id": "loopforge-conversation-hooks", "name": modulePath,
 	}}}})
 	if err := dir.WriteFile(patchFile, patch, 0600); err != nil {
 		return command, err

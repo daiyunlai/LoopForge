@@ -189,6 +189,7 @@ func localGit(ctx context.Context, dirOption, dir string, args ...string) error 
 
 func localGitCommand(ctx context.Context, dirOption, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{dirOption, dir}, args...)...)
+	procwatch.HideWindow(cmd)
 	cmd.Env = WithEnvValue(Env(""), "GIT_CONFIG_NOSYSTEM", "1")
 	cmd.Env = WithEnvValue(cmd.Env, "GIT_CONFIG_GLOBAL", os.DevNull)
 	cmd.Env = WithEnvValue(cmd.Env, "GIT_CONFIG_PARAMETERS", "")

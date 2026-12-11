@@ -1,15 +1,20 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 08:35:00 +08:00
+// Description: 为 ZCode 恢复会话封装 Python 模型切换包装器与 Windows 解释器适配。
+
 package runtime
 
 import (
 	"encoding/json"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 )
 
 // ZCode's prompt command restores the persisted model and has no --model
 // override. Apply the selected model through its official protocol before
 // resuming a conversation; keep native journals opaque to the platform.
-func conversationZCodeResumeArgv(root string, native, bound []string) []string {
+func conversationZCodeResumeArgv(root string, native, bound []string, pythonBin ...string) []string {
 	var session string
 	var denied []string
 	for i := 1; i+1 < len(native); i++ {
@@ -23,8 +28,16 @@ func conversationZCodeResumeArgv(root string, native, bound []string) []string {
 	if session == "" {
 		return bound
 	}
+	py := "python3"
+	if goruntime.GOOS == "windows" {
+		if len(pythonBin) > 0 && strings.TrimSpace(pythonBin[0]) != "" {
+			py = windowsPythonCommandPrefix(pythonBin[0])
+		} else {
+			py = "python"
+		}
+	}
 	denyJSON, _ := json.Marshal(denied)
-	return append([]string{"python3", filepath.Join(root, "zcode-resume-model.py"), native[0], session, string(denyJSON)}, bound...)
+	return append([]string{py, filepath.Join(root, "zcode-resume-model.py"), native[0], session, string(denyJSON)}, bound...)
 }
 
 func conversationZCodeResumeScript() []byte {

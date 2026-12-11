@@ -35,15 +35,26 @@ func JobObjectSupported() bool {
 	return err == nil
 }
 
-// ConfigureGroup places cmd into a new Windows process group and cancels the
-// whole process tree when the context ends.
-func ConfigureGroup(cmd *exec.Cmd) {
+// HideWindow prevents Windows from flashing or opening a new console window
+// when launching background CLI, git, or helper subprocesses.
+func HideWindow(cmd *exec.Cmd) {
 	if cmd == nil {
 		return
 	}
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &windows.SysProcAttr{}
 	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+}
+
+// ConfigureGroup places cmd into a new Windows process group and cancels the
+// whole process tree when the context ends.
+func ConfigureGroup(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	HideWindow(cmd)
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -115,6 +126,8 @@ func KillProcessTree(proc *os.Process) {
 	if proc == nil || proc.Pid <= 0 {
 		return
 	}
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(proc.Pid)).Run()
+	killCmd := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(proc.Pid))
+	HideWindow(killCmd)
+	_ = killCmd.Run()
 	_ = proc.Kill()
 }

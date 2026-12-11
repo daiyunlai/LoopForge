@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:50:00 +08:00
+// Description: 探测宿主机与容器沙箱内 Agent CLI 的版本号及元数据。
+
 package runtime
 
 import (
@@ -143,7 +147,7 @@ func probeHostCLIVersion(ctx context.Context, sandbox *processSandbox, command C
 	defer os.RemoveAll(home)
 	command.Argv = []string{command.Argv[0], "--version"}
 	command.WorkingDir, command.OwnProcessGroup = home, true
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home}
+	env := syncWindowsHomeEnv(upsertEnv(terminalBaseEnvironment(home), "TMPDIR", home))
 	var cmd *exec.Cmd
 	if sandbox == nil {
 		cmd, err = (&localSandbox{workspace: home}).command(ctx, command, env)
@@ -156,8 +160,13 @@ func probeHostCLIVersion(ctx context.Context, sandbox *processSandbox, command C
 		return ""
 	}
 	// The sandbox profile and normal command can supply credentials and
-	// config paths. The version process only needs PATH and its scratch HOME.
-	cmd.Env = upsertEnv(env, "PATH", lookupEnvSlice(cmd.Env, "PATH"))
+	// config paths. The version process only needs PATH and its scratch HOME
+	// (plus shim-required env such as ELECTRON_RUN_AS_NODE on Windows).
+	cleanEnv := upsertEnv(env, "PATH", lookupEnvSlice(cmd.Env, "PATH"))
+	if val := lookupEnvSlice(cmd.Env, "ELECTRON_RUN_AS_NODE"); val != "" {
+		cleanEnv = upsertEnv(cleanEnv, "ELECTRON_RUN_AS_NODE", val)
+	}
+	cmd.Env = cleanEnv
 	return cliVersionFromOutput(command.Provider, runCLIVersionProbe(cmd))
 }
 

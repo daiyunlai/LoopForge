@@ -79,6 +79,15 @@ func isArgTooLongError(err error) bool {
 	return errors.Is(err, syscall.E2BIG)
 }
 
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
 func lookupExecutableInDir(dir, name string) (string, bool) {
 	candidate := filepath.Join(dir, name)
 	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {

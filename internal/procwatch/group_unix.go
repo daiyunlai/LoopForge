@@ -18,6 +18,9 @@ func JobObjectSupported() bool {
 	return false
 }
 
+// HideWindow is a no-op on Unix platforms.
+func HideWindow(*exec.Cmd) {}
+
 // ConfigureGroup puts cmd into its own process group and configures Cancel to
 // terminate the entire process group.
 func ConfigureGroup(cmd *exec.Cmd) {

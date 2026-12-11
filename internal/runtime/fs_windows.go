@@ -70,6 +70,10 @@ func isArgTooLongError(error) bool {
 	return false
 }
 
+func syncDirectory(string) error {
+	return nil
+}
+
 func lookupExecutableInDir(dir, name string) (string, bool) {
 	if filepath.Ext(name) != "" {
 		candidate := filepath.Join(dir, name)

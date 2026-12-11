@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 08:35:00 +08:00
+// Description: 封装工作区 Git 命令执行接口并隐藏 Windows 控制台窗口。
+
 package gitwork
 
 import (
@@ -40,6 +44,7 @@ func RunWorkspaceCommand(ctx context.Context, dir string, spec WorkspaceCommand)
 		return run(ctx, dir, spec)
 	}
 	cmd := exec.CommandContext(ctx, "git", spec.Args...)
+	procwatch.HideWindow(cmd)
 	cmd.Dir, cmd.Stdin = dir, spec.Stdin
 	output := cmd.CombinedOutput
 	if spec.StdoutOnly {

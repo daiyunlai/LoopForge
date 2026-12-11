@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 09:10:00 +08:00
+// Description: AI 助手会话管理、CLI 执行调度与流式响应处理。
+
 package httpapi
 
 import (
@@ -1721,7 +1725,7 @@ func runAssistantCLI(ctx context.Context, req assistantCLIRequest, user domain.U
 			req.RunnerLogin = runnerLogin
 		}
 	}
-	if engineModel == "default" && (engine == assistantEngineCodex || engine == assistantEngineClaude) {
+	if engineModel == "default" && (engine == assistantEngineCodex || engine == assistantEngineClaude || engine == runtime.AgentCLIAntigravity || engine == runtime.AgentCLICursor || engine == runtime.AgentCLIDeepSeek || engine == runtime.AgentCLIZCode) {
 		engineModel = ""
 	}
 	attempt := assistantDiagnosticsFrom(ctx).begin(engine, engineModel, req.Resume, user)

@@ -19,6 +19,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
+	"agentflow/internal/procwatch"
 )
 
 // providerSpec maps a platform executor kind to the local CLI binary the
@@ -249,6 +250,7 @@ func probeVersion(ctx context.Context, path string, flags []string, environments
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, path, append(append([]string{}, flags...), "--version")...)
+	procwatch.HideWindow(cmd)
 	if len(environments) > 0 && len(environments[0]) > 0 {
 		cmd.Env = os.Environ()
 		for key, value := range environments[0] {

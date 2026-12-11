@@ -738,16 +738,29 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	}
 	// Some CLIs continue after a hook interpreter cannot be spawned. Both
 	// the platform guard and the native approval hook must fail closed.
+	var resolvedPython string
 	if (spec == nil || spec.Profile.Driver != domain.SandboxDriverDocker) && (command.Provider == AgentCLIKimi || command.Provider == "codex" || command.Provider == AgentCLICursor || command.Provider == AgentCLIAntigravity || command.Provider == AgentCLIZCode) {
-		pythonBin := "python3"
-		if goruntime.GOOS == "windows" {
-			if _, lookErr := exec.LookPath("python3"); lookErr != nil {
-				pythonBin = "python"
+		resolvedPython, err = resolveHostPython3(procCtx)
+		if err != nil {
+			return ConversationProcessResult{}, fmt.Errorf("原生工具审批需要 Python3：%w", err)
+		}
+	} else if goruntime.GOOS == "windows" && (spec == nil || spec.Profile.Driver != domain.SandboxDriverDocker) {
+		resolvedPython, _ = resolveHostPython3(procCtx)
+	}
+	if goruntime.GOOS == "windows" && resolvedPython != "" {
+		if pyDir := filepath.Dir(resolvedPython); pyDir != "" && pyDir != "." {
+			curPath := os.Getenv("PATH")
+			if existing := command.environment["PATH"]; existing != "" {
+				curPath = existing
+			}
+			if curPath != "" {
+				command = WithCommandEnvironment(command, map[string]string{"PATH": pyDir + string(os.PathListSeparator) + curPath})
+			} else {
+				command = WithCommandEnvironment(command, map[string]string{"PATH": pyDir})
 			}
 		}
-		check := exec.CommandContext(procCtx, pythonBin, "-c", "import json,urllib.request")
-		if err = check.Run(); err != nil {
-			return ConversationProcessResult{}, fmt.Errorf("原生工具审批需要 Python3：%w", err)
+		for i, arg := range command.Argv {
+			command.Argv[i] = rewriteWindowsCodexPythonHookArg(arg, resolvedPython)
 		}
 	}
 	// These providers load hooks/extensions from persistent HOME in platform
@@ -814,7 +827,7 @@ func (p *ConversationProcessPool) start(ctx context.Context, root, workspace str
 	}
 	command = WithCommandEnvironment(command, localEnv)
 	if command.Provider == AgentCLIZCode {
-		command.Argv = conversationZCodeResumeArgv(root, nativeArgv, command.Argv)
+		command.Argv = conversationZCodeResumeArgv(root, nativeArgv, command.Argv, resolvedPython)
 	}
 	command.bindingsPrepared = true
 	if req.Command.Interactive {

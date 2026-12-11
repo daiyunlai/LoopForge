@@ -492,7 +492,7 @@ func TestBindCLIPowerShellScriptEmbedded(t *testing.T) {
 		t.Fatal("BindCLIPowerShellScript must strip UTF-8 BOM for HTTP scriptblock execution")
 	}
 	text := string(script)
-	for _, want := range []string{"-Server", "-Token", "-Service", "-Pool", "$Upgrade", "-Uninstall", "/runners/agentflow-runner", "/runners/deregister"} {
+	for _, want := range []string{"-Server", "-Token", "-Service", "-Pool", "$Upgrade", "-Uninstall", "/runners/agentflow-runner", "/runners/deregister", "conhost.exe", "--headless"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("PowerShell installer missing %q", want)
 		}

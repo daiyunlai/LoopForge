@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 08:35:00 +08:00
+// Description: 扫描工作区内的 Git 检出目录并隐藏 Windows 子进程控制台窗口。
+
 package gitwork
 
 import (
@@ -10,6 +14,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 )
 
 // Checkout is a git checkout found in a workspace: its remote URLs and the
@@ -274,6 +279,7 @@ func checkoutCommand(ctx context.Context, dir, gitDir string, args ...string) *e
 		"-c", "credential.helper=",
 	}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
+	procwatch.HideWindow(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ASKPASS=", "SSH_ASKPASS=")
 	return cmd

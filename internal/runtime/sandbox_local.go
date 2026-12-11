@@ -60,9 +60,11 @@ func (s *localSandbox) command(ctx context.Context, command CommandSpec, base []
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("sandbox workspace missing %s: %w", workspace, err)
 	}
-	cmd := exec.CommandContext(ctx, command.Argv[0], command.Argv[1:]...)
+	unwrapped, shimEnv := unwrapWindowsCmdShim(command.Argv)
+	cmd := exec.CommandContext(ctx, unwrapped[0], unwrapped[1:]...)
+	procwatch.HideWindow(cmd)
 	cmd.Dir = workspace
-	cmd.Env = appendEnvironment(base, s.environment, command.environment, command.projectCredentialEnv)
+	cmd.Env = appendEnvironment(base, shimEnv, s.environment, command.environment, command.projectCredentialEnv)
 	cmd.Env = upsertEnv(cmd.Env, "PWD", workspace)
 	cmd.Env = upsertEnv(cmd.Env, "GIT_CEILING_DIRECTORIES", filepath.Dir(workspace))
 	cmd.Stdin = command.Stdin
@@ -73,6 +75,7 @@ func (s *localSandbox) command(ctx context.Context, command CommandSpec, base []
 	if command.OwnProcessGroup {
 		procwatch.ConfigureGroup(cmd)
 	}
+	cmd.Env = syncWindowsHomeEnv(cmd.Env)
 	return cmd, nil
 }
 

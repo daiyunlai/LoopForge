@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:50:00 +08:00
+// Description: 为沙箱子进程绑定凭据、工具链环境变量及跨平台环境键覆盖辅助方法。
+
 package runtime
 
 import (
@@ -7,19 +11,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 func upsertEnv(env []string, key, value string) []string {
-	prefix := key + "="
+	return upsertEnvForOS(goruntime.GOOS, env, key, value)
+}
+
+func upsertEnvForOS(targetOS string, env []string, key, value string) []string {
+	want := envKeyMatchForOS(targetOS, key)
 	out := make([]string, 0, len(env)+1)
 	found := false
 	for _, kv := range env {
-		if strings.HasPrefix(kv, prefix) {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && envKeyMatchForOS(targetOS, k) == want {
 			if !found {
-				out = append(out, prefix+value)
+				out = append(out, key+"="+value)
 				found = true
 			}
 			continue
@@ -27,7 +37,7 @@ func upsertEnv(env []string, key, value string) []string {
 		out = append(out, kv)
 	}
 	if !found {
-		out = append(out, prefix+value)
+		out = append(out, key+"="+value)
 	}
 	return out
 }

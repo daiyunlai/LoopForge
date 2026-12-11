@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 08:35:00 +08:00
+// Description: 执行工作区 scoped Git 命令并管理凭据环境与无窗口子进程选项。
+
 package gitwork
 
 import (
@@ -89,6 +93,7 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	authArgs := scopedHTTPAuthArgs(credential)
 	commandArgs := append([]string{"-c", "core.fsmonitor="}, authArgs...)
 	cmd := exec.CommandContext(ctx, "git", append(commandArgs, args...)...)
+	procwatch.HideWindow(cmd)
 	cmd.Dir = dir
 	cmd.Env = WithEnvValue(Env(""), "PWD", dir)
 	if len(sshEnv) == 0 {

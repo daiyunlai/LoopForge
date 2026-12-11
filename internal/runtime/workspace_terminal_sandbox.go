@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +25,35 @@ import (
 var terminalGitRelays sync.Map
 
 func terminalBaseEnvironment(home string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TERM=xterm-256color", "LANG=C.UTF-8"}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TERM=xterm-256color", "LANG=C.UTF-8"}
+	if goruntime.GOOS != "windows" {
+		return env
+	}
+	env = append(env, "USERPROFILE="+home)
+	for _, key := range []string{
+		"SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE",
+		"OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+		"ProgramData", "ProgramFiles", "ProgramFiles(x86)",
+		"CommonProgramFiles", "CommonProgramFiles(x86)",
+		"APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+	} {
+		if val, ok := os.LookupEnv(key); ok && val != "" {
+			env = append(env, key+"="+val)
+		}
+	}
+	if home != "" {
+		for _, fallback := range [][2]string{
+			{"APPDATA", filepath.Join(home, "AppData", "Roaming")},
+			{"LOCALAPPDATA", filepath.Join(home, "AppData", "Local")},
+			{"TEMP", filepath.Join(home, "tmp")},
+			{"TMP", filepath.Join(home, "tmp")},
+		} {
+			if lookupEnvSlice(env, fallback[0]) == "" {
+				env = append(env, fallback[0]+"="+fallback[1])
+			}
+		}
+	}
+	return env
 }
 
 // Select the interactive shell inside the sandbox, where installed shells may

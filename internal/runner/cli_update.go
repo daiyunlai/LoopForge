@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 08:35:00 +08:00
+// Description: 执行机器上本机 Agent CLI 的自更新能力探测与无窗口执行。
+
 package runner
 
 import (
@@ -11,12 +15,14 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/procwatch"
 )
 
 func cliListsUpdate(ctx context.Context, binary, subcommand string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--help")
+	procwatch.HideWindow(cmd)
 	cmd.Env, cmd.Dir, cmd.WaitDelay = cliUpdateEnvironment(binary), os.TempDir(), time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -93,6 +99,7 @@ func (d *Daemon) applyNativeCLIUpdate(ctx context.Context, rt domain.RunnerRunti
 	}
 	defer os.RemoveAll(dir)
 	cmd := exec.CommandContext(ctx, rt.BinaryPath, spec.Update)
+	procwatch.HideWindow(cmd)
 	cmd.Env, cmd.Dir, cmd.WaitDelay = cliUpdateEnvironment(rt.BinaryPath), dir, time.Second
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() == nil && cliUpdateRequiresManual(string(out)) {

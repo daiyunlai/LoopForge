@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-11 09:30:00 +08:00
+// Description: useChat 等 Hook 的单元测试。
+
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -665,6 +669,39 @@ describe("conversation hooks", () => {
       localStorage.removeItem("loopforge.assistant.executor");
       localStorage.removeItem(`loopforge.assistant.effort.${executor}.${accountID}`);
       localStorage.removeItem(`loopforge.assistant.effort.${executor}.gateway/model`);
+    }
+  });
+
+  test("asks an unsaved Codex runner login for its account models before the built-in list", async () => {
+    const original = apiMock.getMockImplementation();
+    const originalWrite = writeMock.getMockImplementation();
+    const runner = { id: "free-codex", ownerUserId: 1, runtimes: [{ provider: "codex", authMode: "local" }], loginModels: {} };
+    apiMock.mockImplementation(async (path, options) => {
+      if (path === "/api/runners?mine=1") return [runner];
+      if (path === "/api/assistant/models") {
+        const catalog = await original(path, options);
+        return { ...catalog, engines: [{ id: "codex", configured: true }], models: [] };
+      }
+      if (path === "/api/assistant/models?executor=codex&builtin=1") return { models: [{ id: "gpt-6.1-terra", efforts: ["high"] }] };
+      return original(path, options);
+    });
+    writeMock.mockImplementation(async (path, body, method) => path === "/api/runners/free-codex/models/probe"
+      ? { models: [{ id: "gpt-6-luna", name: "GPT-6-Luna", discoveredReasoningEfforts: ["low", "medium", "high"] }] }
+      : originalWrite(path, body, method));
+    const view = renderHook(useChat);
+    try {
+      const { result } = view;
+      await waitFor(() => expect(result.current).toMatchObject({ ready: true, machinesReady: true }));
+      act(() => result.current.setExecutor("codex"));
+      await act(() => result.current.selectMachine(runner.id));
+      await waitFor(() => expect(result.current.models.map((model) => model.id)).toEqual(["codex:gpt-6-luna"]));
+      expect(writeMock).toHaveBeenCalledWith("/api/runners/free-codex/models/probe", { provider: "codex", useSaved: true });
+      expect(result.current.model).toBe("codex:gpt-6-luna");
+    } finally {
+      view.unmount();
+      apiMock.mockImplementation(original);
+      writeMock.mockImplementation(originalWrite);
+      localStorage.removeItem("loopforge.assistant.executor");
     }
   });
 

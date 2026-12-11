@@ -1,3 +1,7 @@
+// Author: DaiYunLai
+// Created: 2026-12-10 22:50:00 +08:00
+// Description: 准备并隔离 Runner 本机 CLI 账号登录态快照与刷新回写。
+
 package runtime
 
 import (
@@ -143,6 +147,9 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		data, err = readRunnerLoginFile(configDir, login.file)
 	}
 	if err != nil {
+		if login.binding == BindClaudeCode && os.IsNotExist(err) && claudeSettingsHasAPIKey(configDir) {
+			return nil, nil, fmt.Errorf("检测到本机 Claude Code 在 settings.json 中配置的是 API Key（非官方账号 OAuth 登录），请将该 CLI 认证方式切换为「API Key」并在「个人配置」中填写")
+		}
 		return nil, nil, fmt.Errorf("执行机器上的 %s 本机登录态不可用，请检查 Runner 账户的 CLI 登录", login.label)
 	}
 	if login.binding == BindCodex || login.binding == BindClaudeCode {
@@ -221,6 +228,7 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 		if err := target.WriteFile("settings.json", []byte("{}"), 0600); err != nil {
 			return cleanup, nil, fmt.Errorf("无法准备 Antigravity 的账号登录配置")
 		}
+		_ = target.WriteFile("last_check.timestamp", []byte{}, 0600)
 		return cleanup, env, nil
 	}
 	return cleanup, nil, nil
@@ -301,12 +309,25 @@ func replaceRunnerLoginFile(configDir, name string, original, refreshed []byte) 
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
-	dir, err := os.Open(configDir)
-	if err != nil {
-		return err
+	return syncDirectory(configDir)
+}
+
+func claudeSettingsHasAPIKey(configDir string) bool {
+	if configDir == "" {
+		return false
 	}
-	defer dir.Close()
-	return dir.Sync()
+	const maxSize = 256 << 10
+	data, err := os.ReadFile(filepath.Join(configDir, "settings.json"))
+	if err != nil || len(data) > maxSize {
+		return false
+	}
+	var doc struct {
+		Env map[string]string `json:"env"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return false
+	}
+	return strings.TrimSpace(doc.Env["ANTHROPIC_AUTH_TOKEN"]) != "" || strings.TrimSpace(doc.Env["ANTHROPIC_API_KEY"]) != ""
 }
 
 // readRootLoginFile reads the login file below the isolated home through

@@ -24,7 +24,18 @@ import (
 	"agentflow/internal/procwatch"
 )
 
+func envKeyMatchForOS(targetOS, key string) string {
+	if targetOS == "windows" {
+		return strings.ToUpper(key)
+	}
+	return key
+}
+
 func appendEnvironment(base []string, overlays ...map[string]string) []string {
+	return appendEnvironmentForOS(goruntime.GOOS, base, overlays...)
+}
+
+func appendEnvironmentForOS(targetOS string, base []string, overlays ...map[string]string) []string {
 	values := map[string]string{}
 	order := make([]string, 0, len(base))
 	for _, item := range base {
@@ -32,10 +43,11 @@ func appendEnvironment(base []string, overlays ...map[string]string) []string {
 		if !ok || key == "" {
 			continue
 		}
-		if _, exists := values[key]; !exists {
-			order = append(order, key)
+		matchKey := envKeyMatchForOS(targetOS, key)
+		if _, exists := values[matchKey]; !exists {
+			order = append(order, matchKey)
 		}
-		values[key] = item
+		values[matchKey] = item
 	}
 	for _, overlay := range overlays {
 		keys := make([]string, 0, len(overlay))
@@ -44,20 +56,25 @@ func appendEnvironment(base []string, overlays ...map[string]string) []string {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			if _, exists := values[key]; !exists {
-				order = append(order, key)
+			matchKey := envKeyMatchForOS(targetOS, key)
+			if _, exists := values[matchKey]; !exists {
+				order = append(order, matchKey)
 			}
-			values[key] = key + "=" + overlay[key]
+			values[matchKey] = key + "=" + overlay[key]
 		}
 	}
 	out := make([]string, 0, len(order))
-	for _, key := range order {
-		out = append(out, values[key])
+	for _, matchKey := range order {
+		out = append(out, values[matchKey])
 	}
 	return out
 }
 
 func controlledBaseEnvironment(base []string) []string {
+	return controlledBaseEnvironmentForOS(goruntime.GOOS, base)
+}
+
+func controlledBaseEnvironmentForOS(targetOS string, base []string) []string {
 	blocked := []string{
 		"CODEBUDDY_API_KEY=", "CODEBUDDY_BASE_URL=",
 		"OPENAI_API_KEY=", "CODEX_API_KEY=", "OPENAI_BASE_URL=",
@@ -91,8 +108,9 @@ func controlledBaseEnvironment(base []string) []string {
 	filtered := make([]string, 0, len(base))
 	for _, entry := range base {
 		drop := false
+		norm := envKeyMatchForOS(targetOS, entry)
 		for _, prefix := range blocked {
-			if strings.HasPrefix(entry, prefix) {
+			if strings.HasPrefix(norm, prefix) {
 				drop = true
 				break
 			}
@@ -275,7 +293,19 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 		args = append(args, command.Argv...)
 		cmd = exec.CommandContext(ctx, s.binary, args...)
 	case domain.SandboxDriverWinJob:
-		cmd = exec.CommandContext(ctx, command.Argv[0], command.Argv[1:]...)
+		unwrapped, shimEnv := unwrapWindowsCmdShim(command.Argv)
+		if len(shimEnv) > 0 {
+			merged := make(map[string]string, len(shimEnv)+len(command.environment))
+			for k, v := range shimEnv {
+				merged[k] = v
+			}
+			for k, v := range command.environment {
+				merged[k] = v
+			}
+			command.environment = merged
+		}
+		cmd = exec.CommandContext(ctx, unwrapped[0], unwrapped[1:]...)
+		procwatch.HideWindow(cmd)
 	default:
 		return nil, fmt.Errorf("unsupported process sandbox %q", s.driver)
 	}
@@ -310,14 +340,39 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	if host := processDockerHost(cmd.Env); host != "" {
 		cmd.Env = upsertEnv(cmd.Env, "DOCKER_HOST", host)
 	}
+	cmd.Env = syncWindowsHomeEnv(cmd.Env)
 	return cmd, nil
 }
 
+func syncWindowsHomeEnv(env []string) []string {
+	return syncWindowsHomeEnvWithOS(goruntime.GOOS, env)
+}
+
+func syncWindowsHomeEnvWithOS(targetOS string, env []string) []string {
+	if targetOS != "windows" {
+		return env
+	}
+	if childHome := strings.TrimSpace(lookupEnvSliceForOS(targetOS, env, "HOME")); childHome != "" {
+		env = upsertEnvForOS(targetOS, env, "USERPROFILE", filepath.FromSlash(childHome))
+	}
+	if childTmp := strings.TrimSpace(lookupEnvSliceForOS(targetOS, env, "TMPDIR")); childTmp != "" {
+		normTmp := filepath.FromSlash(childTmp)
+		env = upsertEnvForOS(targetOS, env, "TEMP", normTmp)
+		env = upsertEnvForOS(targetOS, env, "TMP", normTmp)
+	}
+	return env
+}
+
 func lookupEnvSlice(env []string, key string) string {
-	prefix := key + "="
+	return lookupEnvSliceForOS(goruntime.GOOS, env, key)
+}
+
+func lookupEnvSliceForOS(targetOS string, env []string, key string) string {
+	want := envKeyMatchForOS(targetOS, key)
 	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			return entry[len(prefix):]
+		k, val, ok := strings.Cut(entry, "=")
+		if ok && envKeyMatchForOS(targetOS, k) == want {
+			return val
 		}
 	}
 	return ""
