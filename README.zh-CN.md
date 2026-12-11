@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/10b8ae2e-d7e7-4b78-8876-c45818d4a08f
 
 1. **Windows 原生执行器（Runner）与沙箱支持**
    - 支持 `windows/amd64`、`windows/arm64` 原生编译、Job Object 进程树管控与 `winjob` 沙箱驱动。
-   - 服务端开放 Windows 执行器与 Gate MCP 二进制分发及跨平台工作区路径校验。
+   - 服务端开放 Windows 执行器及其配套审批辅助程序（`agentflow-runner` / `agentflow-gate-mcp`）二进制分发与跨平台工作区路径校验。
    - 新增 Windows PowerShell 一键接入脚本（`deploy/bind-cli.ps1`，支持后台计划任务、云端池接入、原地升级与卸载）以及 Web 前端接入平台切换。
 
 2. **Windows 运行时体验与稳定性增强**

@@ -47,7 +47,7 @@ This fork focuses on native Windows execution machine support, Windows runtime s
 
 1. **Native Windows Runner & Sandbox Support**
    - Added native `windows/amd64` and `windows/arm64` compilation support, Windows Job Object process-tree management, and the `winjob` sandbox driver.
-   - Enabled server-side binary distribution for Windows Runners and Gate MCP binaries, along with cross-platform workspace path validation.
+   - Enabled server-side binary distribution for Windows Runners and their approval helper binaries (`agentflow-runner` / `agentflow-gate-mcp`), along with cross-platform workspace path validation.
    - Added a one-click Windows PowerShell onboarding script (`deploy/bind-cli.ps1`) supporting background scheduled tasks, cloud-pool registration, in-place upgrades, and uninstallation, plus platform switching in the web UI.
 
 2. **Windows Runtime Experience & Stability Enhancements**
