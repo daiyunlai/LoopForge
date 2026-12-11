@@ -21,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="#本版本改动说明">本版本改动</a> ·
   <a href="#两种工作方式">两种工作方式</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#loop-如何运行">LOOP</a> ·
@@ -37,6 +38,34 @@ https://github.com/user-attachments/assets/10b8ae2e-d7e7-4b78-8876-c45818d4a08f
 **LoopForge** 是一个可自主部署的团队工作台，让你和编程 Agent 一起交付软件。在对话里把需求告诉 **Main Bot**：它会按需打开 Docker 沙箱、检出项目仓库、把任务分派给项目角色，最后提交 PR。某种做法被验证有效后，把它存成 **LOOP**（由 Agent、脚本和人工关口组成的可复用交付流程），下一个需求就按同样的方式交付，评审和验收都在流程里。
 
 干活的是编程 Agent CLI：CodeBuddy、Codex、Claude Code、OpenCode、Cursor CLI、Antigravity、Kimi Code、Pi、DeepSeek Harness 和 ZCode；LoopForge 负责它们外面的角色、沙箱、检查点和留痕，全部运行在你自己的环境里，MIT 开源。
+
+## 本版本改动说明
+
+> 本仓库基于上游 [`Tencent/LoopForge`](https://github.com/Tencent/LoopForge)（基线提交 `d648d89`）Fork 并维护。
+
+相对上游版本，本版本主要补充并优化了以下四个方面的能力：
+
+1. **Windows 原生执行器（Runner）与沙箱支持**
+   - 支持 `windows/amd64`、`windows/arm64` 原生编译、Job Object 进程树管控与 `winjob` 沙箱驱动。
+   - 服务端开放 Windows 执行器与 Gate MCP 二进制分发及跨平台工作区路径校验。
+   - 新增 Windows PowerShell 一键接入脚本（`deploy/bind-cli.ps1`，支持后台计划任务、云端池接入、原地升级与卸载）以及 Web 前端接入平台切换。
+
+2. **Windows 运行时体验与稳定性增强**
+   - 计划任务与后台启动改用 `conhost.exe --headless` 无黑框运行并输出 UTF-8 日志。
+   - Go 子进程（Git、CLI 探测与更新、沙箱及终端执行）统一隐藏控制台窗口（`HideWindow` / `CREATE_NO_WINDOW`）。
+   - 直接展开 `.cmd`/`.bat` CLI 包装脚本（兼容 npm、nvmd、DeepSeek Harness Electron 等），绕过 `cmd.exe` 命令行长度与引号限制。
+   - 自动跳过 Microsoft Store Python 假占位并定位真实 Python 3，修复原生工具审批与 Kimi / Codex / ZCode Hook 及 DSH `file:///` 插件路径问题。
+   - 修复 Windows 环境变量大小写不敏感合并、`USERPROFILE` / `TEMP` / `TMP` 与隔离 `HOME` / `TMPDIR` 同步以及目录 `Sync()` 兼容。
+
+3. **平台执行机器云端池直接开启与一键接入**
+   - 支持在平台执行机器卡片上直接开启和管理云端池，通过一键脚本（Bash `--pool` / PowerShell `-Pool`）快速接入池机器并自动参与任务分配与调度（含数据库迁移 `migrations/057_platform_cloud_pool.sql`）。
+
+4. **本机 CLI 登录态探测与对话模型目录优化**
+   - 对话工作台在执行机器已登录但未保存模型目录时，优先向本机登录态探测账号模型，再回退到 CLI 内置列表。
+   - 助手调用与连通性测试对 Antigravity / Cursor / DeepSeek / ZCode 过滤 `default` 模型占位参数。
+   - 当本机 Claude Code 在 `settings.json` 中使用 API Key 而非 OAuth 登录时返回明确引导提示，并为 Antigravity 写入 `last_check.timestamp` 避免重复检查阻塞。
+
+> **部署说明：** 如需启用本 Fork 的自定义改动（含云端池迁移 `migrations/057_platform_cloud_pool.sql` 与 Windows 执行器二进制），请从源码构建运行（如 `./start.sh dev` 或 `scripts/build-binaries.sh`），不要直接拉取上游预构建 GHCR 镜像。
 
 ## 两种工作方式
 
@@ -73,7 +102,7 @@ https://github.com/user-attachments/assets/10b8ae2e-d7e7-4b78-8876-c45818d4a08f
 先准备 **Git** 并克隆仓库。安装脚本会检查 Docker、Compose、Python 3 和 curl，并在获得确认后补装缺少的组件：Linux 的 Python/curl 支持 apt、dnf、yum，Compose 插件支持 x86_64/arm64 并校验官方发行文件的 SHA-256；macOS 需要可运行的 Python 3 和 Docker Desktop，可通过 Homebrew 补装缺少的组件。支持普通用户运行，需要时通过 Docker 组或 sudo 操作 Docker。设置 `LOOPFORGE_YES=1` 可接受安装提示；安装和拉取镜像需要可用的外网连接。
 
 ```bash
-git clone https://github.com/Tencent/LoopForge.git
+git clone https://github.com/daiyunlai/LoopForge.git
 cd LoopForge
 ./start.sh
 ```

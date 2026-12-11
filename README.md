@@ -21,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="#changes-in-this-fork">Fork changes</a> ·
   <a href="#two-ways-to-work">Two ways to work</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-loops-work">LOOPs</a> ·
@@ -37,6 +38,34 @@ https://github.com/user-attachments/assets/8af401d9-1aae-427c-b4bc-455c12d17beb
 **LoopForge** is a self-hosted workspace where your team ships software with coding agents. Describe what you need to **Main Bot** in chat: it opens a Docker sandbox, checks out your repositories, delegates to project roles, and opens the PR. When a way of working proves itself, save it as a **LOOP** (a reusable delivery workflow of agents, scripts and human gates) so the next requirement is delivered the same way, with review and approval built in. LOOPs also support [conditional routing and branch joins](docs/sop-conditional-routing.md).
 
 Coding-agent CLIs do the work: CodeBuddy, Codex, Claude Code, OpenCode, Cursor CLI, Antigravity, Kimi Code, Pi, DeepSeek Harness and ZCode. LoopForge adds the roles, sandboxes, checkpoints and history around them, all on your own infrastructure under the MIT license.
+
+## Changes in this fork
+
+> Maintained as a fork of [`Tencent/LoopForge`](https://github.com/Tencent/LoopForge) (upstream baseline commit `d648d89`).
+
+This fork focuses on native Windows execution machine support, Windows runtime stability, direct cloud-pool onboarding, and local CLI login/model discovery improvements:
+
+1. **Native Windows Runner & Sandbox Support**
+   - Added native `windows/amd64` and `windows/arm64` compilation support, Windows Job Object process-tree management, and the `winjob` sandbox driver.
+   - Enabled server-side binary distribution for Windows Runners and Gate MCP binaries, along with cross-platform workspace path validation.
+   - Added a one-click Windows PowerShell onboarding script (`deploy/bind-cli.ps1`) supporting background scheduled tasks, cloud-pool registration, in-place upgrades, and uninstallation, plus platform switching in the web UI.
+
+2. **Windows Runtime Experience & Stability Enhancements**
+   - Switched Windows scheduled tasks and background launches to `conhost.exe --headless` with UTF-8 log output to eliminate console window flashes.
+   - Unified windowless subprocess execution (`HideWindow` / `CREATE_NO_WINDOW`) across Go child processes (Git, CLI probing/updating, sandboxes, and terminal execution).
+   - Added direct unwrapping for `.cmd`/`.bat` CLI wrappers (npm shims, `nvmd`, DeepSeek Harness Electron launchers, etc.) to bypass `cmd.exe` command-line length and quoting limits.
+   - Skips Microsoft Store Python placeholders and resolves a real Python 3 interpreter automatically, fixing native tool-approval hooks, Kimi/Codex/ZCode hooks, and DeepSeek Harness `file:///` plugin paths.
+   - Fixed Windows case-insensitive environment variable merging, synchronization between `USERPROFILE`/`TEMP`/`TMP` and isolated `HOME`/`TMPDIR`, and Windows directory `Sync()` compatibility.
+
+3. **Direct Cloud-Pool Activation & One-Click Pool Onboarding**
+   - Enabled turning on and managing the cloud pool directly from the platform execution machine cards, and joining pool machines via one-click scripts (`--pool` in Bash / `-Pool` in PowerShell) with automatic task assignment and scheduling (including database migration `migrations/057_platform_cloud_pool.sql`).
+
+4. **Local CLI Login Probing & Chat Model Catalog Improvements**
+   - When an execution machine is logged in without a saved model catalog, the chat workbench probes the machine's local account models first before falling back to the CLI built-in list.
+   - Filters out the `default` model placeholder flag for Antigravity, Cursor, DeepSeek, and ZCode during assistant runs and connectivity tests.
+   - Provides clearer guidance when local Claude Code `settings.json` uses an API Key instead of OAuth login, and writes `last_check.timestamp` for Antigravity to prevent repeated check stalls.
+
+> **Deployment note:** To use the custom changes in this fork (including `migrations/057_platform_cloud_pool.sql` and Windows Runner binaries), build and run from source (for example via `./start.sh dev` or `scripts/build-binaries.sh`) instead of pulling upstream prebuilt GHCR images directly.
 
 ## Two ways to work
 
@@ -73,7 +102,7 @@ Ask a coding agent to "fix this bug" and the result depends on that run. It migh
 Install **Git** and clone the repository first. The installer checks Docker, Compose, Python 3 and curl and offers to install missing components. Python/curl installation supports apt, dnf and yum on Linux; the Compose plugin supports x86_64/arm64 and verifies the official release SHA-256. macOS needs a working Python 3 and Docker Desktop; Homebrew can install missing components. Ordinary Linux users are supported through Docker group access or sudo. Set `LOOPFORGE_YES=1` to accept installation prompts. Package and image downloads require internet access.
 
 ```bash
-git clone https://github.com/Tencent/LoopForge.git
+git clone https://github.com/daiyunlai/LoopForge.git
 cd LoopForge
 ./start.sh
 ```
